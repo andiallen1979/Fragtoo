@@ -1,0 +1,578 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Validation of the source payload carried by a pak.
+//!
+//! This module validates the pak's inner descriptor and all declared file inputs.
+//! It does not execute recipes; execution belongs to the builder milestone.
+
+use std::fmt;
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Errors while reading or validating a source pak payload.
+#[derive(Debug)]
+pub enum PakError {
+    Io { path: PathBuf, source: io::Error },
+    Invalid(String),
+}
+
+impl fmt::Display for PakError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PakError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::Invalid(_) => None,
+        }
+    }
+}
+
+/// The canonical metadata/pak.json descriptor (schema 1).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PakDescriptor {
+    pub schema: u32,
+    pub recipe: String,
+    pub eapi: String,
+    pub eclasses: Vec<String>,
+    pub build_groups: Vec<String>,
+    pub distfiles: Vec<PakDistfile>,
+}
+
+/// One source archive included in the pak. The URI is provenance only; the
+/// builder never fetches it. The bytes are read from path inside the pak.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PakDistfile {
+    pub name: String,
+    pub path: String,
+    pub uri: String,
+    pub size: u64,
+    pub blake3: String,
+}
+
+impl PakDescriptor {
+    /// Read, parse, and validate metadata/pak.json plus all declared inputs.
+    pub fn load(root: &Path) -> Result<Self, PakError> {
+        let root = root.canonicalize().map_err(|e| io_error(root, e))?;
+        let descriptor_path = regular_file(&root, "metadata/pak.json")?;
+        let bytes = fs::read(&descriptor_path).map_err(|e| io_error(&descriptor_path, e))?;
+        let descriptor = Self::parse(&bytes)?;
+        descriptor.validate_payload(&root)?;
+        Ok(descriptor)
+    }
+
+    /// Parse the descriptor and require its bytes to be canonical JSON.
+    pub fn parse(bytes: &[u8]) -> Result<Self, PakError> {
+        let value: serde_json::Value = serde_json::from_slice(bytes)
+            .map_err(|e| PakError::Invalid(format!("metadata/pak.json is not valid JSON: {e}")))?;
+        let canonical = grin::manifest::canonical_json(&value)
+            .map_err(|e| PakError::Invalid(format!("metadata/pak.json cannot be canonicalized: {e}")))?;
+        if canonical != bytes {
+            return Err(PakError::Invalid(
+                "metadata/pak.json is not canonical JSON".into(),
+            ));
+        }
+        let descriptor: Self = serde_json::from_value(value)
+            .map_err(|e| PakError::Invalid(format!("metadata/pak.json: {e}")))?;
+        descriptor.validate_shape()?;
+        Ok(descriptor)
+    }
+
+    /// Validate descriptor fields, required paths, and every declared distfile.
+    pub fn validate_payload(&self, root: &Path) -> Result<(), PakError> {
+        self.validate_shape()?;
+
+        // Keep the source Manifest as provenance from the map import.
+        let _manifest_path = regular_file(root, "metadata/Manifest")?;
+
+        let recipe_path = regular_file(root, &self.recipe)?;
+        let recipe_bytes = fs::read(&recipe_path).map_err(|e| io_error(&recipe_path, e))?;
+        let declared_eapi = parse_declared_eapi(&recipe_bytes)?;
+        if declared_eapi != self.eapi {
+            return Err(PakError::Invalid(format!(
+                "pak EAPI {:?} disagrees with recipe EAPI {:?}",
+                self.eapi, declared_eapi
+            )));
+        }
+
+        for name in &self.eclasses {
+            let path = format!("repo/eclass/{name}.eclass");
+            let _ = regular_file(root, &path)?;
+        }
+
+        for distfile in &self.distfiles {
+            let path = regular_file(root, &distfile.path)?;
+            let metadata = fs::metadata(&path).map_err(|e| io_error(&path, e))?;
+            if metadata.len() != distfile.size {
+                return Err(PakError::Invalid(format!(
+                    "distfile {:?} has {} bytes; descriptor says {}",
+                    distfile.name,
+                    metadata.len(),
+                    distfile.size
+                )));
+            }
+            let digest = hash_file(&path)?;
+            if digest != distfile.blake3 {
+                return Err(PakError::Invalid(format!(
+                    "distfile {:?} BLAKE3 mismatch: expected {}, got {}",
+                    distfile.name, distfile.blake3, digest
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the payload descriptor against the outer grin manifest.
+    ///
+    /// Call this after opening the outer pak and extracting it to a newly
+    /// created, private directory.
+    pub fn validate_for_manifest(
+        &self,
+        root: &Path,
+        manifest: &grin::Manifest,
+    ) -> Result<(), PakError> {
+        if manifest.kind != grin::Kind::Src {
+            return Err(PakError::Invalid(format!(
+                "expected kind src, got kind {}",
+                manifest.kind
+            )));
+        }
+        if manifest.role.is_some() {
+            return Err(PakError::Invalid(
+                "source pak must not carry a binary role".into(),
+            ));
+        }
+
+        let parts: Vec<&str> = self.recipe.split('/').collect();
+        let cp_parts: Vec<&str> = manifest.cp.split('/').collect();
+        if parts.len() != 4
+            || parts[0] != "repo"
+            || cp_parts.len() != 2
+            || parts[1] != cp_parts[0]
+            || parts[2] != cp_parts[1]
+        {
+            return Err(PakError::Invalid(format!(
+                "recipe path {:?} does not match package identity {:?}",
+                self.recipe, manifest.cp
+            )));
+        }
+
+        let recipe_path = regular_file(root, &self.recipe)?;
+        let actual = hash_file(&recipe_path)?;
+        let expected = manifest
+            .built
+            .recipe
+            .strip_prefix("blake3:")
+            .filter(|h| grin::is_hex_hash(h))
+            .ok_or_else(|| {
+                PakError::Invalid(
+                    "source pak built.recipe must be blake3:<64 lowercase hex>".into(),
+                )
+            })?;
+        if actual != expected {
+            return Err(PakError::Invalid(format!(
+                "recipe BLAKE3 mismatch: manifest says {expected}, actual {actual}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn validate_shape(&self) -> Result<(), PakError> {
+        if self.schema != 1 {
+            return Err(PakError::Invalid(format!(
+                "unsupported pak descriptor schema {}",
+                self.schema
+            )));
+        }
+        if !is_eapi(&self.eapi) {
+            return Err(PakError::Invalid(format!(
+                "EAPI {:?} must be a non-empty decimal string",
+                self.eapi
+            )));
+        }
+        if !grin::is_safe_rel_path(&self.recipe) {
+            return Err(PakError::Invalid(format!(
+                "recipe path {:?} is not a safe relative path",
+                self.recipe
+            )));
+        }
+        let parts: Vec<&str> = self.recipe.split('/').collect();
+        if parts.len() != 4
+            || parts[0] != "repo"
+            || !parts[3].ends_with(".ebuild")
+            || !parts[3].starts_with(&format!("{}-", parts[2]))
+        {
+            return Err(PakError::Invalid(format!(
+                "recipe path {:?} must be repo/<category>/<package>/<package>-<version>.ebuild",
+                self.recipe
+            )));
+        }
+        if self.eclasses.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(PakError::Invalid(
+                "eclasses must be sorted and unique".into(),
+            ));
+        }
+        for name in &self.eclasses {
+            if !valid_name(name) {
+                return Err(PakError::Invalid(format!("invalid eclass name {name:?}")));
+            }
+        }
+        if self.build_groups.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(PakError::Invalid(
+                "build_groups must be sorted and unique".into(),
+            ));
+        }
+        for group in &self.build_groups {
+            if !valid_name(group) {
+                return Err(PakError::Invalid(format!("invalid build group {group:?}")));
+            }
+        }
+        if self.distfiles.windows(2).any(|w| w[0].name >= w[1].name) {
+            return Err(PakError::Invalid(
+                "distfiles must be sorted by name and unique".into(),
+            ));
+        }
+        for distfile in &self.distfiles {
+            if !valid_distfile_name(&distfile.name) {
+                return Err(PakError::Invalid(format!(
+                    "invalid distfile name {:?}",
+                    distfile.name
+                )));
+            }
+            let expected_path = format!("distfiles/{}", distfile.name);
+            if distfile.path != expected_path {
+                return Err(PakError::Invalid(format!(
+                    "distfile {:?} must use path {:?}",
+                    distfile.name, expected_path
+                )));
+            }
+            if !grin::is_hex_hash(&distfile.blake3) {
+                return Err(PakError::Invalid(format!(
+                    "distfile {:?} BLAKE3 must be 64 lowercase hex digits",
+                    distfile.name
+                )));
+            }
+            if distfile.uri.is_empty()
+                || distfile
+                    .uri
+                    .bytes()
+                    .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+            {
+                return Err(PakError::Invalid(format!(
+                    "distfile {:?} has an invalid provenance URI",
+                    distfile.name
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn parse_declared_eapi(recipe: &[u8]) -> Result<String, PakError> {
+    let text = std::str::from_utf8(recipe)
+        .map_err(|e| PakError::Invalid(format!("recipe is not UTF-8: {e}")))?;
+    let mut found: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("EAPI=") {
+            if found.is_some() {
+                return Err(PakError::Invalid(
+                    "recipe declares EAPI more than once".into(),
+                ));
+            }
+            let value = value.trim();
+            let unquoted = if value.len() >= 2
+                && ((value.starts_with('"') && value.ends_with('"'))
+                    || (value.starts_with('\'') && value.ends_with('\'')))
+            {
+                &value[1..value.len() - 1]
+            } else {
+                value
+            };
+            if !is_eapi(unquoted) {
+                return Err(PakError::Invalid(format!(
+                    "recipe EAPI assignment {unquoted:?} is not a literal decimal value"
+                )));
+            }
+            found = Some(unquoted.to_string());
+        }
+    }
+    found.ok_or_else(|| PakError::Invalid("recipe does not declare a literal EAPI".into()))
+}
+
+fn is_eapi(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn valid_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && (bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_')
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-'))
+}
+
+fn valid_distfile_name(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && !value.starts_with('.')
+        && value
+            .bytes()
+            .all(|b| !b.is_ascii_control() && b != b'/' && b != 0x5c)
+}
+
+fn regular_file(root: &Path, relative: &str) -> Result<PathBuf, PakError> {
+    if !grin::is_safe_rel_path(relative) {
+        return Err(PakError::Invalid(format!(
+            "unsafe pak path {relative:?}"
+        )));
+    }
+    let mut current = root.to_path_buf();
+    let parts: Vec<&str> = relative.split('/').collect();
+    for (index, part) in parts.iter().enumerate() {
+        current.push(part);
+        let metadata = fs::symlink_metadata(&current).map_err(|e| io_error(&current, e))?;
+        let is_last = index + 1 == parts.len();
+        let valid = if is_last {
+            metadata.file_type().is_file()
+        } else {
+            metadata.file_type().is_dir()
+        };
+        if !valid {
+            return Err(PakError::Invalid(format!(
+                "pak path {relative:?} contains a symlink or a non-{} component",
+                if is_last { "regular file" } else { "directory" }
+            )));
+        }
+    }
+    Ok(current)
+}
+
+fn hash_file(path: &Path) -> Result<String, PakError> {
+    let mut file = File::open(path).map_err(|e| io_error(path, e))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0u8; 256 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| io_error(path, e))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn io_error(path: &Path, source: io::Error) -> PakError {
+    PakError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grin::{Built, Fingerprint, Kind, Manifest, Origin, PayloadInfo, UseSet};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct TempRoot(PathBuf);
+
+    impl TempRoot {
+        fn new() -> Self {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "arena-pak-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, relative: &str, bytes: &[u8]) {
+            let path = self.0.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture() -> (TempRoot, PakDescriptor) {
+        let root = TempRoot::new();
+        root.write("metadata/Manifest", b"DIST example-1.0.tar.xz 0 BLAKE3 00\n");
+        let recipe = b"EAPI=8\nDESCRIPTION=\"example\"\n";
+        root.write("repo/app-misc/example/example-1.0.ebuild", recipe);
+        let source = b"fixture source archive";
+        root.write("distfiles/example-1.0.tar.xz", source);
+        let digest = blake3::hash(source).to_hex().to_string();
+        let descriptor = PakDescriptor {
+            schema: 1,
+            recipe: "repo/app-misc/example/example-1.0.ebuild".into(),
+            eapi: "8".into(),
+            eclasses: vec![],
+            build_groups: vec!["c".into()],
+            distfiles: vec![PakDistfile {
+                name: "example-1.0.tar.xz".into(),
+                path: "distfiles/example-1.0.tar.xz".into(),
+                uri: "https://example.invalid/example-1.0.tar.xz".into(),
+                size: source.len() as u64,
+                blake3: digest,
+            }],
+        };
+        let value = serde_json::to_value(&descriptor).unwrap();
+        let bytes = grin::manifest::canonical_json(&value).unwrap();
+        root.write("metadata/pak.json", &bytes);
+        (root, descriptor)
+    }
+
+    fn source_manifest(recipe_digest: &str) -> Manifest {
+        Manifest {
+            atom: "=app-misc/example-1.0".into(),
+            cp: "app-misc/example".into(),
+            version: "1.0".into(),
+            revision: 0,
+            slot: "0".into(),
+            subslot: "0".into(),
+            map: "gentoo".into(),
+            channel: "bootstrap".into(),
+            kind: Kind::Src,
+            role: None,
+            origin: Origin::Local,
+            loadout: None,
+            patches: None,
+            basis: None,
+            kernel: None,
+            firmware: None,
+            fingerprint: Fingerprint {
+                arch: "amd64".into(),
+                march: "generic".into(),
+                cflags: "-O2".into(),
+                abi: "glibc".into(),
+                use_flags: vec![],
+                keywords: vec!["amd64".into()],
+            },
+            use_flags: UseSet::default(),
+            deps: vec![],
+            provides: vec![],
+            conflicts: vec![],
+            breaks: vec![],
+            conffiles: vec![],
+            alternatives: vec![],
+            built: Built {
+                at: "2026-12-21T00:00:00Z".into(),
+                by: "pak-import 0.1.0".into(),
+                recipe: format!("blake3:{recipe_digest}"),
+            },
+            payload: PayloadInfo {
+                codec: "zstd".into(),
+                level: 19,
+                entries: 0,
+                bytes: 0,
+            },
+            signer: None,
+        }
+    }
+
+    #[test]
+    fn loads_a_canonical_pak_and_verifies_its_inputs() {
+        let (root, expected) = fixture();
+        let got = PakDescriptor::load(&root.0).unwrap();
+        assert_eq!(got, expected);
+        let recipe_digest = hash_file(&root.0.join(&got.recipe)).unwrap();
+        got.validate_for_manifest(&root.0, &source_manifest(&recipe_digest))
+            .unwrap();
+    }
+
+    #[test]
+    fn refuses_noncanonical_descriptor_json() {
+        let bytes = br#"{ "schema":1,"recipe":"repo/app-misc/example/example-1.0.ebuild","eapi":"8","eclasses":[],"build_groups":[],"distfiles":[]}"#;
+        let err = PakDescriptor::parse(bytes).unwrap_err();
+        assert!(err.to_string().contains("canonical JSON"));
+    }
+
+    #[test]
+    fn refuses_a_distfile_with_wrong_bytes() {
+        let (root, _) = fixture();
+        root.write("distfiles/example-1.0.tar.xz", b"tampered");
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("bytes; descriptor says"));
+    }
+
+    #[test]
+    fn refuses_missing_eclasses() {
+        let (root, _) = fixture();
+        let mut descriptor = PakDescriptor::load(&root.0).unwrap();
+        descriptor.eclasses.push("toolchain-funcs".into());
+        descriptor.eclasses.sort();
+        let value = serde_json::to_value(&descriptor).unwrap();
+        let bytes = grin::manifest::canonical_json(&value).unwrap();
+        root.write("metadata/pak.json", &bytes);
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("toolchain-funcs.eclass"));
+    }
+
+    #[test]
+    fn refuses_recipe_path_traversal() {
+        let (root, mut descriptor) = fixture();
+        descriptor.recipe = "repo/app-misc/example/../../outside.ebuild".into();
+        let value = serde_json::to_value(&descriptor).unwrap();
+        let bytes = grin::manifest::canonical_json(&value).unwrap();
+        root.write("metadata/pak.json", &bytes);
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("safe relative path"));
+    }
+
+    #[test]
+    fn refuses_recipe_and_manifest_identity_mismatch() {
+        let (root, descriptor) = fixture();
+        let recipe_digest = hash_file(&root.0.join(&descriptor.recipe)).unwrap();
+        let mut wrong = source_manifest(&recipe_digest);
+        wrong.cp = "app-editors/example".into();
+        let err = descriptor.validate_for_manifest(&root.0, &wrong).unwrap_err();
+        assert!(err.to_string().contains("does not match package identity"));
+    }
+
+    #[test]
+    fn refuses_recipe_digest_mismatch() {
+        let (root, descriptor) = fixture();
+        let manifest = source_manifest(&"0".repeat(64));
+        let err = descriptor
+            .validate_for_manifest(&root.0, &manifest)
+            .unwrap_err();
+        assert!(err.to_string().contains("recipe BLAKE3 mismatch"));
+    }
+
+    #[test]
+    fn refuses_eapi_mismatch() {
+        let (root, _) = fixture();
+        let mut descriptor = PakDescriptor::load(&root.0).unwrap();
+        descriptor.eapi = "7".into();
+        let value = serde_json::to_value(&descriptor).unwrap();
+        let bytes = grin::manifest::canonical_json(&value).unwrap();
+        root.write("metadata/pak.json", &bytes);
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("disagrees with recipe EAPI"));
+    }
+}
