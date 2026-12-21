@@ -41,20 +41,20 @@ Proposed shape:
 
 ```json
 {
-  "schema": 1,
-  "recipe": "repo/app-misc/example/example-1.0.ebuild",
-  "eapi": "8",
-  "eclasses": ["base", "toolchain-funcs"],
   "build_groups": ["c"],
   "distfiles": [
     {
+      "blake3": "<64 lowercase hex>",
       "name": "example-1.0.tar.xz",
       "path": "distfiles/example-1.0.tar.xz",
-      "uri": "https://example.invalid/releases/example-1.0.tar.xz",
       "size": 123456,
-      "blake3": "<64 lowercase hex>"
+      "uri": "https://example.invalid/releases/example-1.0.tar.xz"
     }
-  ]
+  ],
+  "eapi": "8",
+  "eclasses": ["base", "toolchain-funcs"],
+  "recipe": "repo/app-misc/example/example-1.0.ebuild",
+  "schema": 1
 }
 ```
 
@@ -63,10 +63,10 @@ Rules for schema 1:
 - `schema` is integer `1`; unknown fields and schema versions are rejected.
 - `recipe` is one safe relative path and must identify exactly one regular `.ebuild` file under `repo/<category>/<package>/`.
 - `eapi` is a supported EAPI string and must agree with the ebuild's declared `EAPI`.
-- `eclasses` is the sorted, unique transitive set of inherited eclass names; each must exist as `repo/eclass/<name>.eclass`. An undeclared or missing inherited eclass is an error.
+- `eclasses` is intended to be the sorted, unique transitive set of inherited eclass names; every listed file must exist as `repo/eclass/<name>.eclass`. The current descriptor validator verifies that every declared eclass file exists, but does not yet prove that the list is the complete transitive closure. The pak importer is responsible for deriving that closure; when the recipe runner lands, its `inherit` helper must refuse any eclass not in the descriptor. Do not claim full closure validation until that helper and its tests exist.
 - `build_groups` names the `@kit` groups needed to execute the pak (for example `c`, `rust`, or `kernel`). The builder must refuse a pak when the required group is unavailable.
 - `distfiles` is sorted by `name` and unique. Every `path` is safe, every file exists as a regular file, and its byte count and BLAKE3 digest match the descriptor. The URI is provenance, not permission to fetch.
-- The original `metadata/Manifest` remains present. The packager/importer validates its source-file entries against the included distfiles before signing the pak.
+- The original `metadata/Manifest` remains present. The current descriptor validator checks that the file exists but does not yet parse Gentoo Manifest hash algorithms. The pak importer must validate its source-file entries against the included distfiles before signing the pak; no recipe execution should accept an imported pak until that validation is implemented.
 
 The ebuild may refer to files using normal package-relative `FILESDIR` paths and source archives by their declared distfile names. URI rename syntax is resolved when the pak is assembled; the final distfile name is what the ebuild sees in `DISTDIR`.
 
