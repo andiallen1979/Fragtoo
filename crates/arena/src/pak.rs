@@ -408,7 +408,9 @@ fn io_error(path: &Path, source: io::Error) -> PakError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grin::{Built, Fingerprint, Kind, Manifest, Origin, PayloadInfo, UseSet};
+    use ed25519_dalek::SigningKey;
+    use grin::{Built, Compression, Fingerprint, Kind, Manifest, Origin, PackRequest, PayloadInfo, UseSet};
+    use std::io::{Seek, SeekFrom};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -523,6 +525,51 @@ mod tests {
         assert_eq!(got, expected);
         let recipe_digest = hash_file(&root.0.join(&got.recipe)).unwrap();
         got.validate_for_manifest(&root.0, &source_manifest(&recipe_digest))
+            .unwrap();
+    }
+
+    #[test]
+    fn signed_pak_round_trips_and_inner_descriptor_matches_outer_manifest() {
+        let (root, descriptor) = fixture();
+        let recipe_digest = hash_file(&root.0.join(&descriptor.recipe)).unwrap();
+        let manifest = source_manifest(&recipe_digest);
+        let signing_key = SigningKey::from_bytes(&[19; 32]);
+
+        let output = TempRoot::new();
+        let archive = output.0.join("example-1.0.pak");
+        let summary = grin::write_file(
+            &archive,
+            &PackRequest {
+                root: &root.0,
+                manifest,
+                compression: Compression::default(),
+                key: Some(&signing_key),
+            },
+        )
+        .unwrap();
+        assert!(summary.signed);
+
+        let mut file = File::open(&archive).unwrap();
+        let verified = grin::verify(&mut file, Some(&signing_key.verifying_key())).unwrap();
+        assert!(verified.signed);
+        assert_eq!(verified.opened.manifest.kind, Kind::Src);
+        assert!(verified.opened.manifest.role.is_none());
+        assert_eq!(verified.nade_id, summary.nade_id);
+
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let extracted = output.0.join("extracted");
+        let unpacked = grin::extract(
+            &mut file,
+            &extracted,
+            Some(&signing_key.verifying_key()),
+        )
+        .unwrap();
+        assert_eq!(unpacked.nade_id, summary.nade_id);
+
+        let parsed = PakDescriptor::load(&extracted).unwrap();
+        assert_eq!(parsed, descriptor);
+        parsed
+            .validate_for_manifest(&extracted, &verified.opened.manifest)
             .unwrap();
     }
 
