@@ -36,18 +36,22 @@ Gentoo build tooling, in parts. This tree holds the first part:
   `.nade` file's preface + manifest) and `why` (why a package is there: roster,
   dependency, dependents, verdict). `arena::config` reads `/etc/arena/arena.conf`
   (`CHANNEL`, `SITE`, optional `FINGERPRINT` pin); `arena::channel` is the signed chain;
-  `arena::resolve` the resolver and classifier. The new `arena::pak` module requires a trusted Ed25519 key to verify a source pak's
-  outer `grin` envelope, extracts it to a fresh destination, and checks the schema-1
-  descriptor against the signed manifest. It validates recipe identity/digest/EAPI,
-  declared eclass-file presence, and distfile sizes/BLAKE3 digests. It does **not**
-  execute recipes or emit binary nades yet.
+  `arena::resolve` the resolver and classifier. The new `arena::pak` path verifies source
+  paks against the configured trusted Ed25519 keys, extracts into a private temporary
+  directory, and checks the schema-1 descriptor against the signed outer manifest. It
+  validates recipe identity/version/revision, recipe digest and EAPI, declared eclass-file
+  presence, and distfile size/BLAKE3. Its Manifest v2 subset checks SHA512 + size for the
+  selected EBUILD, every AUX record, and each declared DIST; it refuses BLAKE2B-only and
+  PGP-signed Manifests and does not verify MISC contents or unrelated version records.
+  `arena pak verify <FILE.pak>` exposes this as a read-only command; it does **not** execute
+  recipes or emit binary nades yet.
 
-The next bootstrap implementation target is one verified source pak → one binary nade.
-See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md) and
-[the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). The proposal and
-validator are deliberately partial: Gentoo Manifest hash validation, complete eclass
-closure enforcement, the unprivileged recipe runner and sidecar metadata shim remain
-unfinished.
+The next bootstrap implementation target remains one verified source pak → one binary
+nade. See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md) and
+[the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). Still unfinished:
+complete Manifest algorithm/signature support, full eclass and source-input closure,
+the hermetic build workspace, rootless recipe runner, install-metadata sidecar, and
+packaging the resulting `$D` into a signed binary nade.
 
 Design and agreed conventions: see `PLAN.md`.
 
@@ -56,12 +60,12 @@ Design and agreed conventions: see `PLAN.md`.
 Rust, stable. `tcore`/`tcfg` have no external crates; `grin` uses `blake3`, `zstd`
 (feature `zstdmt`, statically compiles libzstd via `cc`), `ed25519-dalek`, `serde`,
 `serde_json`, `libc`, `time`; `arena` uses `zstd` (same libzstd), `blake3`, `grin`,
-`tcore`, `ed25519-dalek`, `serde`, `serde_json`, `time` (the last five fetched from
-crates.io on first build).
+`tcore`, `ed25519-dalek`, `serde`, `serde_json`, `sha2`, `time` (the last six fetched
+from crates.io on first build).
 
 ```
 cargo build --release      # target/release/tcfg (opt-level 3, fat LTO, 1 CGU, stripped)
-cargo test --workspace     # 159 tests (tcore 25, grin 33, arena 101)
+cargo test --workspace     # 168 tests (tcore 25, grin 33, arena 110)
 ```
 
 PGO for the host-only tools is a two-pass build (`RUSTFLAGS=-Cprofile-generate=…`, run the
@@ -104,6 +108,7 @@ arena [--root DIR] [--osrelease KVER] kernel use --booted # clear the override; 
 arena [--root DIR] [--osrelease KVER] kernel refresh      # apply the wanted link (the boot unit runs this)
 arena [--root DIR] [--osrelease KVER] build <FILE.nade>   # merge one binary nade into the root
 arena [--root DIR] [--osrelease KVER] build --override <FILE.nade>  # same, replacing existing files
+arena [--root DIR] pak verify <FILE.pak>  # verify signed source pak using /etc/arena/trusted/*.pub
 arena [--root DIR] [--osrelease KVER] frag [--purge] [--break-deps] <cat/pkg>  # remove an installed package
 arena [--root DIR] [--osrelease KVER] recover             # finish an interrupted merge/remove; sweep leftovers
 arena [--root DIR] [--osrelease KVER] sweep               # re-derive module indexes, kernel link, alternatives, presets
