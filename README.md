@@ -57,10 +57,12 @@ the complete pak set (all planned roster members, init branches, `@kit` and aren
 pak) before the first release nade set. See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md)
 and [the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). The pinned recipe environment is now built by `arena::buildenv` from the pak's
 signed timestamp and fingerprint, with stable paths, locale, timezone, `@kit` PATH order,
-prefix-map flags and umask. Still unfinished: full Manifest algorithm/signature support,
-complete eclass and source-input closure, the hermetic build workspace, the unprivileged
-recipe phase runner, install-metadata sidecar, and packaging the resulting `$D` into a
-signed binary nade.
+prefix-map flags and umask. The install-metadata JSONL validator (`arena::install_meta`) is also in place for
+device nodes and Linux file capabilities; the C shim that captures those records is not
+yet wired into recipe execution. Still unfinished: full Manifest algorithm/signature
+support, complete eclass and source-input closure, the hermetic build workspace, the
+unprivileged recipe phase runner, shim integration and packaging `$D` into a signed
+binary nade.
 
 Design and agreed conventions: see `PLAN.md`.
 
