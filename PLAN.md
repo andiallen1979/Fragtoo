@@ -1344,6 +1344,28 @@ the clean chroot, drop privileges, invoke bash, implement EAPI helpers, or execu
 recipe phase. The next implementation layer must consume this contract while running
 the recipe as the unprivileged `builder`, never as root.
 
+### Install metadata capture — parser and shim implemented
+
+The install phase may run only as the unprivileged `builder`. `arena` embeds
+`libarena-install-shim.so` and supplies it with `LD_PRELOAD` for the install command:
+
+- `chown`, `lchown`, `fchown` and `fchownat` for paths inside `$D` return success
+  without changing ownership.
+- `mknod` and `mknodat` for character/block nodes under `$D` emit a version-1 JSONL
+  record; no device node is created by the unprivileged process.
+- `setxattr`, `lsetxattr` and `fsetxattr` for `security.capability` emit the exact
+  Linux vfs_cap_data bytes as lowercase hex; no privileged xattr is set by the builder.
+- The root-side `arena::install_meta` parser bounds the sidecar (16 MiB / 65536 records),
+  refuses unsafe relative paths, non-device modes, oversized device numbers, unsupported
+  capability revisions and unknown JSON fields. The last capability update wins; duplicate
+  device records and cross-kind path collisions are refused.
+
+This is the capture contract, not yet an install execution path. The runner must pass an
+append-only sidecar file descriptor, set the immutable image root for the shim, and keep
+the sidecar outside `$D`. The root-side packer must independently validate each referenced
+path beneath the completed image before creating nodes or applying capabilities. Shim
+integration, sidecar application and nade packing are not yet complete.
+
  — no root for recipes, LTO + PGO for the tools (agreed 2026-12-21)
 
 Two things taken from Gentoo's practice: an ebuild never compiles as root, and the tools
