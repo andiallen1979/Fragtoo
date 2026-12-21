@@ -36,7 +36,16 @@ Gentoo build tooling, in parts. This tree holds the first part:
   `.nade` file's preface + manifest) and `why` (why a package is there: roster,
   dependency, dependents, verdict). `arena::config` reads `/etc/arena/arena.conf`
   (`CHANNEL`, `SITE`, optional `FINGERPRINT` pin); `arena::channel` is the signed chain;
-  `arena::resolve` the resolver and classifier.
+  `arena::resolve` the resolver and classifier. The new `arena::pak` module validates the
+  proposed schema-1 source-pak descriptor, recipe identity/digest/EAPI, declared eclass
+  files, and distfile sizes/BLAKE3 digests. It does **not** execute recipes or emit nades yet.
+
+The next bootstrap implementation target is one verified source pak → one binary nade.
+See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md) and
+[the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). The proposal and
+validator are deliberately partial: Gentoo Manifest hash validation, complete eclass
+closure enforcement, the unprivileged recipe runner and sidecar metadata shim remain
+unfinished.
 
 Design and agreed conventions: see `PLAN.md`.
 
@@ -50,7 +59,7 @@ crates.io on first build).
 
 ```
 cargo build --release      # target/release/tcfg (opt-level 3, fat LTO, 1 CGU, stripped)
-cargo test --workspace     # 148 tests (tcore 25, grin 33, arena 90)
+cargo test --workspace     # 157 tests (tcore 25, grin 33, arena 99)
 ```
 
 PGO for the host-only tools is a two-pass build (`RUSTFLAGS=-Cprofile-generate=…`, run the
