@@ -5,7 +5,11 @@ Gentoo build tooling, in parts. This tree holds the first part:
 - `tcfg` — curates a build target's Portage config layer (or the live `HOST`).
 - `tcore` — shared library (atoms, make.conf variables, tree walker, package.*
   entries, target stack). No binary of its own.
-- `tbuild` — the one-shot build wrapper; next milestone, not in this tarball.
+- `range` — persistent on-disk stage3/test chroots. The first CLI slice can initialize
+  a local stage3 archive, list ranges, execute one argv command in a private mount
+  namespace/chroot with SRC, DISTFILES and PKGDIR bind-mounted, and destroy only a
+  range's root while preserving its config and host data. The Streamable HTTP MCP
+  server is not implemented yet.
 - `grin` — the fragtoo `.nade` binary package format (crate renamed from `nade` so it
   does not share the format's word): writer, reader, verifier and extractor. Library
   crate, no binary yet; used by `arena` and `drop` later.
@@ -46,9 +50,12 @@ Gentoo build tooling, in parts. This tree holds the first part:
   `arena pak verify <FILE.pak>` exposes this as a read-only command; it does **not** execute
   recipes or emit binary nades yet.
 
-The next bootstrap implementation target remains one verified source pak → one binary
-nade. See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md) and
-[the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). Still unfinished:
+The first bootstrap tool is now `range`; its current implementation and BHOST smoke-test
+requirements are documented in [RANGE-IMPLEMENTATION.md](docs/RANGE-IMPLEMENTATION.md).
+The next builder milestone remains one verified source pak → one binary nade, followed by
+the complete pak set (all planned roster members, init branches, `@kit` and arena's own
+pak) before the first release nade set. See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md)
+and [the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). Still unfinished:
 complete Manifest algorithm/signature support, full eclass and source-input closure,
 the hermetic build workspace, rootless recipe runner, install-metadata sidecar, and
 packaging the resulting `$D` into a signed binary nade.
@@ -60,17 +67,30 @@ Design and agreed conventions: see `PLAN.md`.
 Rust, stable. `tcore`/`tcfg` have no external crates; `grin` uses `blake3`, `zstd`
 (feature `zstdmt`, statically compiles libzstd via `cc`), `ed25519-dalek`, `serde`,
 `serde_json`, `libc`, `time`; `arena` uses `zstd` (same libzstd), `blake3`, `grin`,
-`tcore`, `ed25519-dalek`, `serde`, `serde_json`, `sha2`, `time` (the last six fetched
-from crates.io on first build).
+`tcore`, `ed25519-dalek`, `serde`, `serde_json`, `sha2`, `time`; `range` uses
+`libc` for mount namespaces and chroot operations. External build dependencies are fetched
+from crates.io on first build.
 
 ```
 cargo build --release      # target/release/tcfg (opt-level 3, fat LTO, 1 CGU, stripped)
-cargo test --workspace     # 168 tests (tcore 25, grin 33, arena 110)
+cargo test --workspace --locked  # 173 tests (tcore 25, grin 33, arena 110, range 5)
 ```
 
 PGO for the host-only tools is a two-pass build (`RUSTFLAGS=-Cprofile-generate=…`, run the
 fixtures, `llvm-profdata merge`, rebuild with `-Cprofile-use=…`); it needs the toolchain's
 `llvm-tools` component. See PLAN.md, "LTO + PGO for the tools".
+
+### range
+
+```
+range [--base DIR] list
+sudo range [--base DIR] init bootstrap --stage3 <stage3.tar.xz> --src <SRC> --distfiles <DISTFILES> --pkgdir <PKGDIR> [--platform <id>]
+sudo range [--base DIR] exec bootstrap [--cwd <guest-dir>] [--timeout <seconds>] -- <command> [args...]
+sudo range [--base DIR] destroy bootstrap
+```
+
+See [RANGE-IMPLEMENTATION.md](docs/RANGE-IMPLEMENTATION.md) for the mount layout, privilege
+requirements, input authentication warning and current exclusions (MCP and URL download).
 
 ### grin (the `.nade` format)
 
