@@ -266,6 +266,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "range"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
