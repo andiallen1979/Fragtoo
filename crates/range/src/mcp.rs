@@ -178,7 +178,10 @@ fn read_request<R: Read>(stream: &mut R) -> std::result::Result<Request, HttpErr
     if parts.len() != 3 || parts[2] != "HTTP/1.1" {
         return Err(HttpError { status: 400, message: "expected HTTP/1.1 request line".into() });
     }
+    let method = parts[0].to_string();
+    let target = parts[1].to_string();
     let mut headers = BTreeMap::new();
+
     let mut total = line.len();
     loop {
         line.clear();
@@ -219,7 +222,7 @@ fn read_request<R: Read>(stream: &mut R) -> std::result::Result<Request, HttpErr
     if length > MAX_BODY { return Err(HttpError { status: 413, message: "body exceeds 4 MiB".into() }); }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).map_err(|e| HttpError { status: 400, message: e.to_string() })?;
-    Ok(Request { method: parts[0].into(), target: parts[1].into(), headers, body })
+    Ok(Request { method, target, headers, body })
 }
 
 fn header<'a>(request: &'a Request, key: &str) -> Option<&'a str> {
@@ -404,7 +407,7 @@ fn optional<'a>(args: &'a Value, key: &str) -> Result<Option<&'a str>> {
 }
 
 fn source_root(base: &Path, name: &str) -> Result<PathBuf> {
-    range::list(base).map_err(|e| e.to_string())?.into_iter()
+    crate::list(base).map_err(|e| e.to_string())?.into_iter()
         .find(|entry| entry.name == name)
         .map(|entry| entry.config.src)
         .ok_or_else(|| format!("range {name:?} is not configured"))
@@ -413,7 +416,7 @@ fn source_root(base: &Path, name: &str) -> Result<PathBuf> {
 fn execute_tool(base: &Path, name: &str, args: &Value) -> (String, Value, bool) {
     let result: Result<(String, Value)> = (|| match name {
         "range_list" => {
-            let ranges = range::list(base).map_err(|e| e.to_string())?;
+            let ranges = crate::list(base).map_err(|e| e.to_string())?;
             let data: Vec<Value> = ranges.into_iter().map(|r| json!({
                 "name":r.name,"root_exists":r.root_exists,"src":r.config.src,
                 "distfiles":r.config.distfiles,"pkgdir":r.config.pkgdir,
@@ -428,7 +431,7 @@ fn execute_tool(base: &Path, name: &str, args: &Value) -> (String, Value, bool) 
             let distfiles = Path::new(required(args, "distfiles")?);
             let pkgdir = Path::new(required(args, "pkgdir")?);
             let platform = optional(args, "platform")?;
-            let root = range::init(base, name, stage3, src, distfiles, pkgdir, platform).map_err(|e| e.to_string())?;
+            let root = crate::init(base, name, stage3, src, distfiles, pkgdir, platform).map_err(|e| e.to_string())?;
             Ok((format!("initialized range {name} at {}", root.display()), json!({"name":name,"root":root,"config":root.parent().unwrap().join("range.conf")})))
         }
         "range_exec" => {
@@ -445,7 +448,7 @@ fn execute_tool(base: &Path, name: &str, args: &Value) -> (String, Value, bool) 
                 None | Some(Value::Null) => None,
                 Some(v) => Some(Duration::from_secs(v.as_u64().filter(|s| (1..=86400).contains(s)).ok_or("timeout_s must be 1–86400")?))
             };
-            let result = range::exec(base, name, &command, cwd, timeout).map_err(|e| e.to_string())?;
+            let result = crate::exec(base, name, &command, cwd, timeout).map_err(|e| e.to_string())?;
             let text = format!("exit={:?} timed_out={} duration={}ms\n--- stdout ---\n{}{}--- stderr ---\n{}{}",
                 result.exit_code,result.timed_out,result.duration_ms,result.stdout,
                 if result.stdout_truncated {"\n[stdout truncated at 1 MiB]\n"} else {""},
@@ -456,7 +459,7 @@ fn execute_tool(base: &Path, name: &str, args: &Value) -> (String, Value, bool) 
         }
         "range_destroy" => {
             let name = required(args, "name")?;
-            let removed = range::destroy(base, name).map_err(|e| e.to_string())?;
+            let removed = crate::destroy(base, name).map_err(|e| e.to_string())?;
             Ok((if removed {format!("destroyed root for {name}; config and host directories remain")} else {format!("range {name} has no root")},
                 json!({"name":name,"root_removed":removed,"config_preserved":true,"host_directories_preserved":true})))
         }
@@ -551,7 +554,8 @@ mod tests {
 
     #[test]
     fn advertised_tools_are_deterministic_and_include_source_operations() {
-        let names: Vec<&str> = tools().iter().filter_map(|v| v["name"].as_str()).collect();
+        let definitions = tools();
+        let names: Vec<&str> = definitions.iter().filter_map(|v| v["name"].as_str()).collect();
         assert_eq!(names,["range_list","range_init","range_exec","range_destroy","range_read","range_write","range_edit","range_ls"]);
     }
 
