@@ -8,7 +8,7 @@
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -253,7 +253,17 @@ pub fn list(base: &Path) -> Result<Vec<RangeInfo>> {
 
 /// Remove only <base>/<name>/root. The range directory and range.conf remain.
 pub fn destroy(base: &Path, name: &str) -> Result<bool> {
-    let dir = range_dir(base, name)?;
+    let base = base
+        .canonicalize()
+        .map_err(|e| err(format!("resolve range base {}: {e}", base.display())))?;
+    let dir = range_dir(&base, name)?;
+    let dir_meta = match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.file_type().is_dir() => meta,
+        Ok(_) => return Err(err(format!("refusing non-directory range entry {}", dir.display()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(err(format!("inspect range {}: {e}", dir.display()))),
+    };
+    let _ = dir_meta;
     let root = dir.join(ROOT_NAME);
     match fs::symlink_metadata(&root) {
         Ok(metadata) if !metadata.file_type().is_dir() => {
@@ -285,7 +295,15 @@ pub fn exec(
         return Err(err("range exec must run as root (mount namespace and chroot required)"));
     }
 
-    let dir = range_dir(base, name)?;
+    let base = base
+        .canonicalize()
+        .map_err(|e| err(format!("resolve range base {}: {e}", base.display())))?;
+    let dir = range_dir(&base, name)?;
+    let dir_meta = fs::symlink_metadata(&dir)
+        .map_err(|e| err(format!("range directory {}: {e}", dir.display())))?;
+    if !dir_meta.file_type().is_dir() {
+        return Err(err(format!("range entry is not a real directory: {}", dir.display())));
+    }
     let root_path = dir.join(ROOT_NAME);
     let root_meta = fs::symlink_metadata(&root_path)
         .map_err(|e| err(format!("range root {}: {e}", root_path.display())))?;
@@ -672,6 +690,11 @@ fn write_config(path: &Path, config: &RangeConfig) -> Result<()> {
 }
 
 fn read_config(path: &Path) -> Result<RangeConfig> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|e| err(format!("inspect range config {}: {e}", path.display())))?;
+    if !metadata.file_type().is_file() {
+        return Err(err(format!("range config is not a regular file: {}", path.display())));
+    }
     let text = fs::read_to_string(path)
         .map_err(|e| err(format!("read range config {}: {e}", path.display())))?;
     let mut values = std::collections::BTreeMap::new();
@@ -744,9 +767,11 @@ mod tests {
     fn range_names_are_confined() {
         assert!(validate_name("bootstrap-znver5").is_ok());
         assert!(validate_name("test_base").is_ok());
-        for bad in ["", "../outside", "a/b", ".hidden", "-bad", "a b", "x".repeat(65).as_str()] {
+        for bad in ["", "../outside", "a/b", ".hidden", "-bad", "a b"] {
             assert!(validate_name(bad).is_err(), "accepted {bad:?}");
         }
+        let too_long = "x".repeat(65);
+        assert!(validate_name(&too_long).is_err());
     }
 
     #[test]
