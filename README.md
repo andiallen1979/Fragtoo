@@ -73,7 +73,7 @@ from crates.io on first build.
 
 ```
 cargo build --release      # target/release/tcfg (opt-level 3, fat LTO, 1 CGU, stripped)
-cargo test --workspace --locked  # 173 tests (tcore 25, grin 33, arena 110, range 5)
+cargo test --workspace --locked  # 186 tests (tcore 25, grin 33, arena 110, range 18)
 ```
 
 PGO for the host-only tools is a two-pass build (`RUSTFLAGS=-Cprofile-generate=…`, run the
