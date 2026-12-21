@@ -1,6 +1,6 @@
 # Bootstrap milestone: one source pak to one binary nade
 
-Status: **next implementation milestone**  
+Status: **in progress — signed pak intake and partial Manifest verification implemented; builder execution not started**  
 Scope: first vertical slice from the Bootstrap section of `PLAN.md`, steps 3–4.
 
 ## Why this is next
@@ -24,6 +24,29 @@ The older `tbuild (next milestone)` sketch in `PLAN.md` describes a throwaway QC
 - The first meaningful test is one pak → one nade; package-set builds and release gates come later.
 
 Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The eventual release builder is `arena`'s builder path (`spawn` / `drop`), not a second package manager.
+
+## Implementation status
+
+### Implemented on `development`
+
+- The `arena::pak` validator reads canonical schema-1 `metadata/pak.json`.
+- Source paks are opened as `kind: "src"`, require no binary `role`, and are extracted only after verification with an explicitly supplied trusted Ed25519 public key.
+- Extraction refuses an existing destination and removes partial output on validation failure.
+- The inner recipe path is tied to `cp`, version and revision in the signed outer manifest; its BLAKE3 recipe digest and literal EAPI must match.
+- Declared eclass files must exist as regular files without symlink path components.
+- Declared distfiles must match their descriptor size and BLAKE3 digest.
+- Gentoo Manifest v2 validation checks SHA512 + size for the selected EBUILD, all AUX records, and each declared DIST. It intentionally refuses BLAKE2B-only records and PGP-signed Manifests; it does not verify BLAKE2B, MISC file contents, or unrelated version records.
+
+### Not implemented yet
+
+- Resolving `SRC_URI` to prove the descriptor contains every source input the ebuild can request.
+- Proving the complete transitive eclass closure or checking `inherit` calls at execution time.
+- Full Gentoo Manifest hash-algorithm support and Manifest signature verification.
+- A fresh build workspace/chroot, pinned build environment, or rootless phase runner.
+- The fakeroot-style install shim and sidecar for ownership, device nodes and capabilities.
+- Packing `$D` into a binary nade, reopening it with `grin`, and the `arena build <FILE.pak>` command path.
+
+No source recipe is executed by the current implementation. The package remains an inert, verified input until the remaining build-execution and input-closure checks are implemented.
 
 ## First vertical slice
 
