@@ -64,6 +64,40 @@ pub struct PakDistfile {
     pub blake3: String,
 }
 
+/// Verify against the configured trusted-key set, then extract and validate
+/// using the key that actually authenticated the pak.
+pub fn extract_and_validate_any<R: Read + Seek>(
+    reader: &mut R,
+    destination: &Path,
+    trusted_keys: &[VerifyingKey],
+) -> Result<ValidatedPak, PakError> {
+    if trusted_keys.is_empty() {
+        return Err(PakError::Invalid(
+            "no trusted builder keys are configured".into(),
+        ));
+    }
+
+    let mut accepted = None;
+    for key in trusted_keys {
+        reader
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| io_error(Path::new("<pak stream>"), e))?;
+        match grin::verify(reader, Some(key)) {
+            Ok(verified) if verified.signed => {
+                accepted = Some(key);
+                break;
+            }
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+
+    let key = accepted.ok_or_else(|| {
+        PakError::Invalid("pak signature does not verify under any configured trusted key".into())
+    })?;
+    extract_and_validate(reader, destination, key)
+}
+
 /// A source pak whose signed envelope and inner descriptor have both been
 /// checked and whose payload has been extracted to a new private directory.
 #[derive(Debug)]
@@ -665,6 +699,35 @@ mod tests {
         assert!(validated.manifest.role.is_none());
         assert_eq!(validated.descriptor, descriptor);
         assert_eq!(validated.extracted_root, extracted);
+    }
+
+    #[test]
+    fn signed_pak_can_be_verified_against_a_set_of_trusted_keys() {
+        let (root, descriptor) = fixture();
+        let recipe_digest = hash_file(&root.0.join(&descriptor.recipe)).unwrap();
+        let manifest = source_manifest(&recipe_digest);
+        let signing_key = SigningKey::from_bytes(&[31; 32]);
+        let unrelated_key = SigningKey::from_bytes(&[37; 32]);
+
+        let output = TempRoot::new();
+        let archive = output.0.join("example-1.0.pak");
+        grin::write_file(
+            &archive,
+            &PackRequest {
+                root: &root.0,
+                manifest,
+                compression: Compression::default(),
+                key: Some(&signing_key),
+            },
+        )
+        .unwrap();
+
+        let keys = [unrelated_key.verifying_key(), signing_key.verifying_key()];
+        let mut file = File::open(&archive).unwrap();
+        let destination = output.0.join("trusted-extract");
+        let validated = extract_and_validate_any(&mut file, &destination, &keys).unwrap();
+        assert_eq!(validated.descriptor, descriptor);
+        assert!(validated.summary.signed);
     }
 
     #[test]
