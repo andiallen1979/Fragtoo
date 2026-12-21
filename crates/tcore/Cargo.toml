@@ -1,0 +1,8 @@
+[package]
+name = "tcore"
+version = "0.1.2"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Shared core for the target build tools: Portage atoms, config tree reader, target stack"
+
+[dependencies]

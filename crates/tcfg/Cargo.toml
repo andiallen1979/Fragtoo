@@ -1,0 +1,13 @@
+[package]
+name = "tcfg"
+version = "0.1.2"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "Curates the Portage config layer of a build target (or the live HOST)"
+
+[[bin]]
+name = "tcfg"
+path = "src/main.rs"
+
+[dependencies]
+tcore = { path = "../tcore" }

@@ -1,0 +1,19 @@
+[package]
+name = "grin"
+version = "0.13.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "grin — the fragtoo .nade binary package format: writer, reader, verifier and extractor"
+
+[lib]
+name = "grin"
+path = "src/lib.rs"
+
+[dependencies]
+blake3 = "1.8"
+zstd = { version = "0.14", features = ["zstdmt"] }
+ed25519-dalek = "3.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+time = { version = "0.3", features = ["parsing"] }

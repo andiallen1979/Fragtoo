@@ -1,0 +1,68 @@
+# Fragtoo installer branding (Calamares)
+#
+# PLACEHOLDER ART: every image in this directory is cut from the sample
+# cover art and is meant to be replaced 1:1 with the final artwork.
+#
+# Install:
+#   cp -r branding/fragtoo /usr/share/calamares/branding/fragtoo
+# then in /etc/calamares/settings.conf:
+#   branding: fragtoo
+#
+# The componentName must equal the directory name.
+---
+componentName: fragtoo
+
+### WELCOME
+welcomeStyleCalamares: false
+welcomeExpandingLogo:  true
+
+### WINDOW
+windowExpanding: normal
+windowSize:      800px,520px
+windowPlacement: center
+
+### PANELS
+sidebar:    widget
+navigation: widget
+
+### STRINGS
+strings:
+    productName:         "Fragtoo"
+    shortProductName:    Fragtoo
+    version:             "0.0.1"
+    shortVersion:        "0.0.1"
+    versionedName:       "Fragtoo 0.0.1"
+    shortVersionedName:  "Fragtoo 0.0.1"
+    bootloaderEntryName: Fragtoo
+    productUrl:          ""
+    supportUrl:          ""
+    knownIssuesUrl:      ""
+    releaseNotesUrl:     ""
+    donateUrl:           ""
+
+### IMAGES (sizes are the slots Calamares gives each one)
+#  productWelcome    welcome.png    640x300   welcome page, scaled to fit (320x150 recommended, 2x here)
+#  productBanner     banner.png     460x64    optional strip above the welcome text, drawn at natural size
+#  productLogo       logo.png       256x256   sidebar mark, drawn at 80x80
+#  productIcon       icon.png       256x256   window icon, drawn from 16x16 up
+#  productWallpaper  wallpaper.png  800x520   tiled behind every page; == default window size
+images:
+    productWelcome:   "welcome.png"
+    productBanner:    "banner.png"
+    productLogo:      "logo.png"
+    productIcon:      "icon.png"
+    productWallpaper: "wallpaper.png"
+
+### SIDEBAR COLOURS (sampled from the placeholder art)
+style:
+    SidebarBackground:        "#1B1028"
+    SidebarText:              "#F2E8FF"
+    SidebarBackgroundCurrent: "#7B3FE4"
+    SidebarTextCurrent:       "#FFFFFF"
+
+### SLIDESHOW (shown while the install runs; image list = 1 image per 2 s)
+slideshow: [ "slideshow.png" ]
+
+### LOG UPLOAD
+uploadServer:
+    type: none
