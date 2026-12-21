@@ -45,6 +45,7 @@ struct HttpError {
     message: String,
 }
 
+#[derive(Debug)]
 struct RpcError {
     code: i64,
     message: String,
@@ -259,7 +260,7 @@ fn handle(mut stream: TcpStream, config: &Config) -> io::Result<()> {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(60)));
     let request = match read_request(&mut stream) {
         Ok(request) => request,
-        Err(error) => { let _ = respond(&mut stream, error.status, None); return Ok(()); }
+        Err(error) => { eprintln!("range MCP HTTP parse error: {}", error.message); let _ = respond(&mut stream, error.status, None); return Ok(()); }
     };
     if request.method != "POST" {
         let _ = respond(&mut stream, 405, None); return Ok(());
