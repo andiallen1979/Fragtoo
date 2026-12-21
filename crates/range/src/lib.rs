@@ -3,7 +3,9 @@
 //!
 //! This first slice implements local stage3 initialization, listing, destruction
 //! of the root only, and command execution in a private mount namespace.
-//! The Streamable HTTP MCP server is a later layer over these same operations.
+//! The Streamable HTTP MCP server is built over these same operations.
+
+mod srcfs;
 
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
