@@ -17,7 +17,6 @@ fn main() {
         .arg("-fPIC")
         .arg("-O2")
         .arg("-std=c11")
-        .arg("-D_GNU_SOURCE")
         .arg("-Wall")
         .arg("-Wextra")
         .arg("-Werror")
