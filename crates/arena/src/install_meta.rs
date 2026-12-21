@@ -202,6 +202,7 @@ pub fn parse<R: BufRead>(mut reader: R) -> Result<InstallMetadata> {
     let mut metadata = InstallMetadata::default();
     let mut indices = BTreeMap::<String, usize>::new();
     let mut total = 0usize;
+    let mut record_count = 0usize;
     let mut line = Vec::new();
 
     loop {
@@ -227,7 +228,8 @@ pub fn parse<R: BufRead>(mut reader: R) -> Result<InstallMetadata> {
         if line.is_empty() {
             continue;
         }
-        if metadata.records.len() >= MAX_RECORDS {
+        record_count += 1;
+        if record_count > MAX_RECORDS {
             return Err(invalid("install sidecar exceeds 65536 records"));
         }
         let raw: RawRecord = serde_json::from_slice(&line)
@@ -326,15 +328,21 @@ mod tests {
     #[test]
     fn last_capability_update_wins_but_duplicate_devices_fail() {
         let first = capability_v2();
-        let second = format!("01000001{}","00000000".repeat(4));
+        let second = "0100000201000000000000000000000000000000";
         let records = format!(
-            r#"{{"kind":"capability","version":1,"path":"usr/bin/ping","value_hex":"{first}"}}"# + "\n" +
-            &format!(r#"{{"kind":"capability","version":1,"path":"usr/bin/ping","value_hex":"{second}"}}"#)
+            r#"{{"kind":"capability","version":1,"path":"usr/bin/ping","value_hex":"{first}"}}"#
+        ) + "\n" + &format!(
+            r#"{{"kind":"capability","version":1,"path":"usr/bin/ping","value_hex":"{second}"}}"#
         );
-        let parsed = parse(Cursor::new(records.into_bytes()));
-        // Unknown revision 1 is intentionally rejected; this proves malformed
-        // subsequent updates cannot replace an earlier valid capability.
-        assert!(parsed.is_err());
+        let parsed = parse(Cursor::new(records.into_bytes())).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed.records()[0],
+            InstallRecord::Capability {
+                path: "usr/bin/ping".into(),
+                value: parse_hex(second).unwrap(),
+            }
+        );
 
         let duplicate = concat!(
             r#"{"kind":"device","version":1,"path":"dev/null","mode":8192,"major":1,"minor":3}"#,
