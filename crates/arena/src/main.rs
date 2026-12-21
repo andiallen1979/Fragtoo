@@ -9,6 +9,7 @@
 //!   arena [--root DIR] [--osrelease KVER] kernel refresh       put the link in its wanted state
 //!   arena [--root DIR] [--osrelease KVER] build <FILE.nade>    merge one binary nade into the root
 //!   arena [--root DIR] [--osrelease KVER] build --override <FILE.nade>
+ //!   arena [--root DIR] pak verify <FILE.pak>
 //!                                                              same, replacing existing files instead of refusing
 //!   arena [--root DIR] [--osrelease KVER] frag [--purge] <cat/pkg>
 //!                                                              remove an installed package
@@ -17,7 +18,13 @@
 //! `--root` is for staging roots (tests, a range); `--osrelease` stands in for
 //! `/proc/sys/kernel/osrelease` when the running kernel is not the one under test.
 
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 
 use arena::kernel_link::{
     self, LinkState, Report, Source, Status, Wanted, HEADERS_PREFIX, LINK, SRC_DIR,
@@ -51,6 +58,7 @@ usage:
   arena [--root DIR] [--osrelease KVER] kernel use --booted
   arena [--root DIR] [--osrelease KVER] kernel refresh
   arena [--root DIR] [--osrelease KVER] build [--override] <FILE.nade>
+  arena [--root DIR] pak verify <FILE.pak>
   arena [--root DIR] [--osrelease KVER] frag [--purge] [--break-deps] <cat/pkg>
   arena [--root DIR] [--osrelease KVER] recover
   arena [--root DIR] [--osrelease KVER] sweep
@@ -67,6 +75,12 @@ kernel verbs:
   use --booted  clear the override; the link follows the booted kernel again
   refresh       put /{LINK} in its wanted state: override if recorded, else
                 the booted kernel (the boot unit runs this)
+
+source pak verification:
+  pak verify <FILE.pak>
+                   verify a source pak against /etc/arena/trusted/*.pub, check
+                   its payload descriptor and Manifest inputs, and discard the
+                   temporary extraction. No recipe is executed or installed.
 
 package verbs:
   build <FILE.nade>  merge one binary nade into the root: verify and extract it,
@@ -189,6 +203,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         }
         "kernel" => cmd_kernel(&root, osrelease.as_deref(), &rest[1..]),
         "build" => cmd_build(&root, osrelease.as_deref(), &rest[1..]),
+        "pak" => cmd_pak(&root, &rest[1..]),
         "frag" => cmd_frag(&root, osrelease.as_deref(), &rest[1..]),
         "sweep" => {
             if rest.len() > 1 {
@@ -373,6 +388,77 @@ fn wish_text(w: &Wanted) -> String {
         Wanted::NoBootedHeaders(k) => format!("the booted kernel {k} has no headers"),
         Wanted::StaleOverride(k) => format!("the override {k} has no headers"),
     }
+}
+
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn private_temp_dir() -> Result<TempDir, String> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    for _ in 0..128 {
+        let path = std::env::temp_dir().join(format!(
+            "arena-pak-verify-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        match builder.create(&path) {
+            Ok(()) => return Ok(TempDir(path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("create private pak verification directory: {error}")),
+        }
+    }
+    Err("could not allocate a private pak verification directory".into())
+}
+
+fn cmd_pak(root: &Path, args: &[String]) -> Result<i32, String> {
+    if args.len() != 2 || args[0] != "verify" {
+        return Err("usage: arena pak verify <FILE.pak>".into());
+    }
+    let path = Path::new(&args[1]);
+    let trusted = channel::load_trusted(root).map_err(|e| e.to_string())?;
+    if trusted.is_empty() {
+        return Err(
+            "no trusted builder key: put the builder's public key (64 hex digits) in /etc/arena/trusted/<name>.pub"
+                .into(),
+        );
+    }
+
+    let mut file = fs::File::open(path)
+        .map_err(|e| format!("open source pak {}: {e}", path.display()))?;
+    let temp = private_temp_dir()?;
+    let destination = temp.0.join("payload");
+    let verified = arena::pak::extract_and_validate_any(&mut file, &destination, &trusted)
+        .map_err(|e| e.to_string())?;
+
+    let nade_id = verified
+        .summary
+        .nade_id
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    println!("source pak verified");
+    println!("  package: {}", verified.manifest.atom);
+    println!("  recipe: {}", verified.descriptor.recipe);
+    println!("  EAPI: {}", verified.descriptor.eapi);
+    println!("  eclasses: {}", verified.descriptor.eclasses.len());
+    println!("  build groups: {}", {
+        let groups = verified.descriptor.build_groups.join(", ");
+        if groups.is_empty() { "(none)" } else { &groups }
+    });
+    println!("  distfiles: {}", verified.descriptor.distfiles.len());
+    println!("  nade_id: {nade_id}");
+    println!("  signature: trusted Ed25519 key verified");
+    println!("  recipe execution: not run");
+    println!("  install root: unchanged");
+    Ok(0)
 }
 
 fn cmd_build(root: &Path, osrelease: Option<&str>, args: &[String]) -> Result<i32, String> {
