@@ -17,7 +17,7 @@ fn main() {
 
 fn print_help() {
     println!(
-        "range {}\n\nusage:\n  range [--base DIR] list\n  range [--base DIR] init <name> --stage3 <archive.tar.xz> --src <dir> --distfiles <dir> --pkgdir <dir> [--platform <id>]\n  range [--base DIR] exec <name> [--cwd <guest-dir>] [--timeout <seconds>] -- <command> [args...]\n  range [--base DIR] destroy <name>\n\ncommands:\n  list       list configured ranges and whether each root is present\n  init       unpack a local Gentoo stage3 archive into a new persistent range\n  exec       run one argv command in a private mount namespace and chroot\n  destroy    remove only a range's root/; keep range.conf and host source data\n\ninit requires root and preserves numeric ownership and xattrs. exec requires root,\nCAP_SYS_ADMIN and CAP_SYS_CHROOT. Mounts live only in the command's private mount\nnamespace. The SRC, DISTFILES and PKGDIR host directories are bind-mounted at the\nsame absolute paths inside the chroot.\n\nThe first implementation accepts a local stage3 archive path. URL download and the\nStreamable HTTP MCP server are not part of this CLI slice.",
+        "range {}\n\nusage:\n  range [--base DIR] list\n  range [--base DIR] init <name> --stage3 <archive.tar.xz> --src <dir> --distfiles <dir> --pkgdir <dir> [--platform <id>]\n  range [--base DIR] exec <name> [--cwd <guest-dir>] [--timeout <seconds>] -- <command> [args...]\n  range [--base DIR] destroy <name>\n  sudo range [--base DIR] mcp [--listen 127.0.0.1:8787] [--token-file /etc/arena/range-mcp.token] [--allowed-origin <origin>]...\n\ncommands:\n  list       list configured ranges and whether each root is present\n  init       unpack a local Gentoo stage3 archive into a new persistent range\n  exec       run one argv command in a private mount namespace and chroot\n  destroy    remove only a range's root/; keep range.conf and host source data\n  mcp        serve authenticated, stateless Streamable HTTP tools on loopback\n\ninit requires root and preserves numeric ownership and xattrs. exec requires root,\nCAP_SYS_ADMIN and CAP_SYS_CHROOT. Mounts live only in the command's private mount\nnamespace. The SRC, DISTFILES and PKGDIR host directories are bind-mounted at the\nsame absolute paths inside the chroot.\n\nThe first implementation accepts a local stage3 archive path. URL download and the\nStreamable HTTP MCP server are not part of this CLI slice.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -53,6 +53,7 @@ fn run(args: &[String]) -> Result<i32, String> {
         "init" => cmd_init(&base, rest),
         "exec" => cmd_exec(&base, rest),
         "destroy" => cmd_destroy(&base, rest),
+        "mcp" => cmd_mcp(&base, rest),
         other => Err(format!("unknown command {other:?}; try 'range help'")),
     }
 }
@@ -174,6 +175,31 @@ fn cmd_exec(base: &Path, args: &[String]) -> Result<i32, String> {
         return Ok(124);
     }
     Ok(result.exit_code.unwrap_or(1))
+}
+
+fn cmd_mcp(base: &Path, args: &[String]) -> Result<i32, String> {
+    let mut listen = "127.0.0.1:8787".to_string();
+    let mut token_file = PathBuf::from("/etc/arena/range-mcp.token");
+    let mut origins = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let option = args[index].as_str();
+        match option {
+            "--listen" | "--token-file" | "--allowed-origin" => {
+                let value = args.get(index + 1).ok_or_else(|| format!("{option} needs a value"))?;
+                match option {
+                    "--listen" => listen = value.clone(),
+                    "--token-file" => token_file = PathBuf::from(value),
+                    "--allowed-origin" => origins.push(value.clone()),
+                    _ => unreachable!(),
+                }
+                index += 2;
+            }
+            other => return Err(format!("unknown range mcp option {other:?}")),
+        }
+    }
+    range::mcp::serve(base, &listen, &token_file, &origins)?;
+    Ok(0)
 }
 
 fn cmd_destroy(base: &Path, args: &[String]) -> Result<i32, String> {
