@@ -30,4 +30,4 @@ pub use preface::{
 };
 pub use read::{ExtractSummary, Opened, Verified, extract, list, open, verify};
 pub use sign::{sign_nade, verify_nade};
-pub use write::{Compression, PackSummary, Sink, pack, write_file};
+pub use write::{Compression, PackRequest, PackSummary, Sink, pack, write_file};
