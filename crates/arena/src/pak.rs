@@ -183,7 +183,7 @@ impl PakDescriptor {
         self.validate_shape()?;
 
         // Keep the source Manifest as provenance from the map import.
-        let _manifest_path = regular_file(root, "metadata/Manifest")?;
+        let manifest_path = regular_file(root, "metadata/Manifest")?;
 
         let recipe_path = regular_file(root, &self.recipe)?;
         let recipe_bytes = fs::read(&recipe_path).map_err(|e| io_error(&recipe_path, e))?;
@@ -219,6 +219,7 @@ impl PakDescriptor {
                 )));
             }
         }
+        crate::pak_manifest::validate(root, &manifest_path, self)?;
         Ok(())
     }
 
@@ -504,6 +505,11 @@ mod tests {
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
+    fn sha512_hex(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha512::digest(bytes))
+    }
+
     struct TempRoot(PathBuf);
 
     impl TempRoot {
@@ -533,11 +539,22 @@ mod tests {
 
     fn fixture() -> (TempRoot, PakDescriptor) {
         let root = TempRoot::new();
-        root.write("metadata/Manifest", b"DIST example-1.0.tar.xz 0 BLAKE3 00\n");
         let recipe = b"EAPI=8\nDESCRIPTION=\"example\"\n";
-        root.write("repo/app-misc/example/example-1.0.ebuild", recipe);
         let source = b"fixture source archive";
+        let patch = b"--- a/example.c\n+++ b/example.c\n";
+        root.write("repo/app-misc/example/example-1.0.ebuild", recipe);
+        root.write("repo/app-misc/example/files/fix.patch", patch);
         root.write("distfiles/example-1.0.tar.xz", source);
+        let manifest = format!(
+            "AUX fix.patch {} SHA512 {}\nDIST example-1.0.tar.xz {} SHA512 {}\nEBUILD example-1.0.ebuild {} SHA512 {}\n",
+            patch.len(),
+            sha512_hex(patch),
+            source.len(),
+            sha512_hex(source),
+            recipe.len(),
+            sha512_hex(recipe),
+        );
+        root.write("metadata/Manifest", manifest.as_bytes());
         let digest = blake3::hash(source).to_hex().to_string();
         let descriptor = PakDescriptor {
             schema: 1,
@@ -675,6 +692,32 @@ mod tests {
         let err = extract_and_validate(&mut file, &destination, &trusted_key).unwrap_err();
         assert!(err.to_string().contains("unsigned"));
         assert!(!destination.exists());
+    }
+
+    #[test]
+    fn refuses_manifest_sha512_mismatch() {
+        let (root, _) = fixture();
+        let path = root.0.join("metadata/Manifest");
+        let manifest = fs::read_to_string(&path).unwrap();
+        let wrong = manifest.replacen(&sha512_hex(b"fixture source archive"), &"0".repeat(128), 1);
+        fs::write(path, wrong).unwrap();
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("DIST \"example-1.0.tar.xz\" SHA512 mismatch"));
+    }
+
+    #[test]
+    fn refuses_manifest_without_selected_distfile_record() {
+        let (root, _) = fixture();
+        let path = root.0.join("metadata/Manifest");
+        let manifest = fs::read_to_string(&path).unwrap();
+        let filtered = manifest
+            .lines()
+            .filter(|line| !line.starts_with("DIST "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(path, filtered).unwrap();
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("no DIST record"));
     }
 
     #[test]
