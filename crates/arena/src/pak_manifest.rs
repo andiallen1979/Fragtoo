@@ -300,7 +300,8 @@ fn sha512_file(path: &Path) -> Result<String, PakError> {
         }
         hasher.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn io_error(path: &Path, source: io::Error) -> PakError {
