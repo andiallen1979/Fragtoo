@@ -6,7 +6,7 @@
 //! sidecar before the packer applies it to a staged image.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead};
+use std::io::BufRead;
 
 use serde::Deserialize;
 
