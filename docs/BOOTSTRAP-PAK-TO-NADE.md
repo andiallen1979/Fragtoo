@@ -1,0 +1,103 @@
+# Bootstrap milestone: one source pak to one binary nade
+
+Status: **next implementation milestone**  
+Scope: first vertical slice from the Bootstrap section of `PLAN.md`, steps 3–4.
+
+## Why this is next
+
+The current workspace already has the binary-package half:
+
+- `grin` writes, reads, verifies and extracts the shared `.nade` / `.pak` envelope.
+- The manifest requires `kind = "bin"` plus a `role` for installable nades, and accepts `kind = "src"` without a role for source paks.
+- `arena` can merge a binary nade into a root, and explicitly refuses to install a source pak.
+
+The missing capability is the builder path: take one verified source pak, execute its recipe in an isolated build environment, and write a verified binary nade. This is the first proof that the project can build packages itself.
+
+## Plan revision to respect
+
+The older `tbuild (next milestone)` sketch in `PLAN.md` describes a throwaway QCOW2, NBD, Btrfs and `emerge` pipeline. The later **Bootstrap — manual stage3, first clean build, self-built chroot** section replaces that approach:
+
+- BHOST is a bootstrap/research host, not part of the product.
+- The bootstrap environment is an on-disk Gentoo stage3 chroot.
+- Gentoo supplies the initial compiler/toolchain and is read for package/eclass discovery.
+- Portage is not the package-build pipeline. `arena` runs the recipe phases.
+- The first meaningful test is one pak → one nade; package-set builds and release gates come later.
+
+Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The eventual release builder is `arena`'s builder path (`spawn` / `drop`), not a second package manager.
+
+## First vertical slice
+
+### 1. Inspect and validate the pak
+
+The input must be a `grin` envelope whose manifest says `kind: "src"`. Read and validate its manifest, verify its envelope hashes and signature according to the selected trust policy, and reject malformed or incomplete input before executing anything.
+
+A source pak is never merged into the install root. Extraction is into a newly created, private build workspace. It must not be possible for a pak path to escape that workspace.
+
+The current manifest already provides package identity, slot, map, channel, fingerprint, USE facts, dependency facts, provenance and the recipe identifier. The first builder implementation must document any metadata that is still supplied by the bootstrap loadout rather than silently guessing it.
+
+### 2. Establish a hermetic build workspace
+
+Create a fresh workspace for each build. Its writable areas are limited to the package work directory, temporary directory, install image (`$D`) and explicit build outputs. The host's live filesystem, package database, signing key and publish configuration are not exposed to recipe code.
+
+The environment is pinned as described in **Build execution** and **Reproducible builds** in `PLAN.md`: locale, timezone, umask, identity, HOME, paths and timestamps are explicit inputs. Distfiles and recipe support files are inputs; the build must not silently fetch unpinned content.
+
+### 3. Run the recipe without root
+
+Recipe phases run as an unprivileged `builder` identity. Root is reserved for arena's setup, controlled extraction and final packaging operations; it is never the recipe's identity.
+
+The install phase needs the fakeroot-style sidecar described in `PLAN.md` to record operations that an ordinary user cannot perform directly:
+
+- ownership changes (`chown`, `lchown`, `chgrp`);
+- device-node requests (`mknod`);
+- file capabilities and supported extended attributes.
+
+The sidecar records intent; it does not grant the recipe host-root authority. Arena later validates and incorporates those records into the payload. Unsafe paths, unsupported metadata and forbidden privilege bits must fail closed.
+
+### 4. Produce a binary nade
+
+Package the staged install image with `grin` as `kind: "bin"`. For the first bootstrap test, keep the package role and build metadata explicit; do not infer a runtime/dev/tool split before that split is implemented in the builder.
+
+The output records the recipe digest, package identity, fingerprint, resolved build facts and build timestamp. It is written to an explicit output path, not installed as a side effect of compiling.
+
+The builder then reopens and verifies the output with `grin`. A successful command reports the output path, package atom, `nade_id`, signature state and build log location. A failed build leaves no install-root changes and cleans its temporary workspace unless an explicit diagnostic-retention option was selected.
+
+### 5. Keep the installer and builder roles separate
+
+The existing binary path remains unchanged: `arena build <FILE.nade>` verifies and merges an installable binary nade into the selected root.
+
+The source path is a build operation: `arena build <FILE.pak>` executes the source pak and produces a `.nade`; it does not install that result automatically. The command dispatches based on the verified manifest kind, not only on a filename suffix. An output option/path must make the destination unambiguous.
+
+## Acceptance criteria
+
+The milestone is complete only when an integration test demonstrates all of the following:
+
+1. A fixture source pak can be opened and verified; a tampered manifest, payload or signature is refused.
+2. A deliberately small recipe completes the supported phases in a disposable build root as the unprivileged builder.
+3. The recipe cannot write outside its allowed workspace or modify the host/install root.
+4. The install image is converted into a binary nade with the correct package identity and metadata.
+5. `grin::verify` accepts the produced nade, and `grin::open` reports `kind: "bin"`.
+6. Passing the source pak to the install/merge library remains refused; source packages are never installable.
+7. A failed phase produces a clear error and does not leave a partial nade or mutate the install root.
+8. Re-running the fixture with identical pinned inputs produces the same `nade_id`, or gives a precise report of the differing inputs/files.
+
+## Deliberately out of scope for this first slice
+
+- Resolving and building the whole map or `@base` roster.
+- `loadout`, `spawn`, `drop`, publishing channels or GitHub Releases.
+- Local rebuild UX, `@kit`, runtime/dev/tool splitting and dependency-closure rebuilds.
+- Kernel, firmware, desktop and server package sets.
+- A complete compatibility implementation for every Gentoo EAPI/eclass.
+
+The first fixture should use the smallest recipe that proves the execution contract. EAPI/eclass compatibility then grows against real packages, with each supported helper and phase covered by tests. No compatibility should be claimed merely because an arbitrary ebuild parses.
+
+## Implementation sequence
+
+1. Define and test the pak payload layout and required build metadata.
+2. Add a source-pak reader/validator that cannot be confused with the install/merge path.
+3. Add the build workspace, pinned environment and phase runner.
+4. Add the unprivileged execution boundary and sidecar metadata capture.
+5. Connect the install image to `grin::pack`, then reopen and verify the result.
+6. Add the end-to-end fixture and failure/security tests.
+7. Update `PLAN.md` and `README.md` with only the behavior that is actually implemented and tested.
+
+This document narrows the next engineering step; it does not mark the pak builder as implemented.
