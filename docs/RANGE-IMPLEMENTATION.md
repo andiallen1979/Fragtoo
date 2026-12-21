@@ -86,15 +86,18 @@ code, timeout state, captured output, truncation flags and duration.
 
 ## Yukie's bootstrap order to preserve
 
-The v24 bootstrap note narrows the sequence after the stage3 range exists:
+The v24 pak-first order remains useful, with one later decision superseding its multi-init
+axis: the 2026-12-21 systemd-only ruling. The current sequence after the stage3 range and
+one-pak engineering smoke test is:
 
-1. establish the complete pak set first: every package in the planned roster, all declared
-   init branches, all `@kit` paks, and arena's own pak;
+1. establish the complete pak set first: every package in the planned roster, all planned
+   stage/variant packages, all `@kit` groups, and arena's own pak;
 2. rebuild arena from its own pak, replacing the bootstrap binary compiled with the
    Gentoo stage3 toolchain;
-3. build the first nades for every init variant in the selected loadout;
+3. build the first nade set from those paks for the planned stages. Fragtoo is systemd-only:
+   there is no init axis, `INIT` setting, init suffix or per-init manifest/test bed;
 4. run the clean start-to-finish reproducibility gate and pin paks, nades and seed;
-5. create a clean test range per init family; destroy and reseed a failed test bed rather
+5. create a fresh clean test range per test run; destroy and reseed a failed test bed rather
    than repairing it in place;
 6. seed a fresh chroot from the pinned nades (not stage3) and hand that self-sufficient
    environment to Yukie over the HTTPS MCP bridge.
