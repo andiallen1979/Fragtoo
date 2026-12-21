@@ -50,19 +50,21 @@ No source recipe is executed by the current implementation. The package remains 
 
 ## Bootstrap order after the smoke test
 
-Yukie's saved v24 bootstrap note is more specific than the abbreviated sequence in older
-plan drafts. Preserve this order after the range and one-pak engineering proof:
+Yukie's saved v24 pak-first note is more specific than the abbreviated sequence in
+older plan drafts, but its earlier multi-init axis was superseded by the later
+systemd-only ruling. Preserve this order after the range and one-pak engineering proof:
 
-1. Assemble the full pak set for the complete planned roster, all init branches, every
-   `@kit` group and arena itself.
+1. Assemble the full pak set for the complete planned roster and all planned stages,
+   including every `@kit` group and arena itself.
 2. Build arena from its own pak and replace the bootstrap binary compiled by the stage3
    toolchain. The release mechanism must come from the package set, not remain a BHOST
    artifact.
-3. Produce the first binary nades from those paks for every init variant in the loadout.
+3. Produce the first binary nade set from those paks for the planned stages. Fragtoo is
+   systemd-only: there is no init axis, `INIT` setting, init suffix or per-init manifest.
 4. Run the clean start-to-finish reproducibility gate and pin the pak, nade and seed set.
-5. Create one clean test range per init family. A failed bed is destroyed and reseeded,
+5. Create a fresh clean test range per test run. A failed bed is destroyed and reseeded,
    never repaired in place.
-6. Seed the next clean chroot from the pinned nades (not stage3) and expose that
+6. Seed the next clean chroot from the pinned nades (not stage3) and hand that
    self-sufficient environment to Yukie through the HTTPS MCP bridge.
 
 The one-pak-to-one-nade smoke test proves the builder path; it does not authorize a partial
