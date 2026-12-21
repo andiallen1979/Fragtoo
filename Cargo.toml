@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/tcore", "crates/tcfg", "crates/grin", "crates/arena"]
+members = ["crates/tcore", "crates/tcfg", "crates/grin", "crates/arena", "crates/range"]
 resolver = "2"
 
 [profile.release]
