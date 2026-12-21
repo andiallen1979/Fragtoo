@@ -32,6 +32,7 @@ pub mod error;
 pub mod installed;
 pub mod journal;
 pub mod kernel_link;
+pub mod install_meta;
 pub mod lock;
 pub mod merge;
 pub mod module_index;
