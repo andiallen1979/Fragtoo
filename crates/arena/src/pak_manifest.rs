@@ -6,8 +6,8 @@
 //! unsupported inputs fail closed rather than being treated as verified.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha512};
@@ -280,14 +280,27 @@ fn verify_file(
         )));
     }
 
-    let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
-    let actual = format!("{:x}", Sha512::digest(&bytes));
+    let actual = sha512_file(&path)?;
     if actual != expected_sha512 {
         return Err(PakError::Invalid(format!(
             "{record_type} {name:?} SHA512 mismatch: Manifest says {expected_sha512}, actual {actual}"
         )));
     }
     Ok(())
+}
+
+fn sha512_file(path: &Path) -> Result<String, PakError> {
+    let mut file = File::open(path).map_err(|e| io_error(path, e))?;
+    let mut hasher = Sha512::new();
+    let mut buffer = [0u8; 256 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| io_error(path, e))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn io_error(path: &Path, source: io::Error) -> PakError {
