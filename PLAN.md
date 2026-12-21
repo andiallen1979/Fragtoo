@@ -101,7 +101,7 @@ Current crate/binary names (`tcfg`, `tcore`, `grin`, `arena`, `range`) are the p
 | Config curator for one target's Portage config layer | `tcfg` | current workspace tool |
 | Shared library (no user-facing name) | `tcore` | current workspace crate |
 | Binary package manager and builder (one binary, client + builder verbs) | `arena` | client path implemented; pak builder and release verbs in progress |
-| Persistent bootstrap and test chroot, CLI + future MCP server | `range` | CLI foundation implemented; BHOST validation, seed init and MCP pending |
+| Persistent bootstrap and test chroot, CLI + MCP server | `range` | CLI + loopback MCP implemented; BHOST validation and pinned-nade seed init pending |
 
 ## Flow — binary first (agreed 2026-12-21)
 
@@ -1449,8 +1449,9 @@ first clean build — the one Yukie connects to.
 
 `SRC` is a host directory **bind-mounted into the chroot at the identical absolute path**
 (`SRC` → `SRC`), so `cargo test`'s cwd, the edit tools and `range_exec cwd` all use the
-same string. The file tools (`src_*`) operate on the host `SRC` directly — same files the
-chroot sees. The range never owns your source tree; `range_destroy` removes only `root/`.
+same string. The file tools (`range_read`, `range_write`, `range_edit`, `range_ls`) operate on the host
+`SRC` directly — same files the chroot sees. They require a range name to select its
+configured SRC root and use relative, symlink-resistant file operations. The range never owns your source tree; `range_destroy` removes only `root/`.
 
 ### Exec: one command, private namespace
 
@@ -1471,8 +1472,10 @@ A test bed is a range like any other, seeded for one test run:
 /var/lib/ranges/test-graphical/
 ```
 
-- `range_init <name> --from <channel|pinned nades>` seeds the root with the stage's
-  pinned nades (see "Boot and init" — there is one init, no `INIT=` to write).
+- The planned `range_init <name> --from <channel|pinned nades>` will seed the root with
+  the stage's pinned nades (see "Boot and init" — there is one init, no `INIT=` to write).
+  The current implementation initializes only from a local stage3 archive; pinned-nade
+  seeding is not implemented yet.
 - A full-scope package test installs the roster plus the package in the bed and runs its
   checks. There is one result per package.
 - Test beds are throwaway: `range_destroy` then `range_init` for the next run. Nothing a
@@ -1480,20 +1483,29 @@ A test bed is a range like any other, seeded for one test run:
 
 ### MCP surface (Streamable HTTP, JSON-RPC 2.0)
 
-`range mcp --listen 127.0.0.1:8787 --token-file /etc/range/token`. Every request carries
-`Authorization: Bearer <token>`; bound to loopback, reached only through the tunnel below.
+`sudo range mcp --listen 127.0.0.1:8787 --token-file /etc/range/token`. The service is
+stateless Streamable HTTP (protocol `2026-07-28`): POST-only to `/mcp`, no session state
+or GET/SSE stream. Each request requires `Authorization: Bearer <token>`, the
+`MCP-Protocol-Version` header and matching request `_meta`, plus `Mcp-Method`; tools
+calls also require matching `Mcp-Name`. If an `Origin` header is supplied it must exactly
+match an explicit `--allowed-origin` value. The server binds only to loopback and is
+reached through the user-owned HTTPS tunnel below. The token file must be owned by the
+service user and mode `0600` or stricter.
 
 | tool | args | does |
 |---|---|---|
-| `range_list` | – | configured ranges, seed state, SRC, whether root/ is unpacked |
-| `range_init` | `name`, `stage3` (path or URL) or `seed` | mkdir, unpack stage3 (bootstrap) or the pinned nade set (step 4/5), copy resolv.conf |
-| `range_exec` | `name`, `argv`, `cwd?`, `timeout_s?` | run inside the chroot (above); returns exit/stdout/stderr |
-| `range_read` / `range_write` / `range_edit` / `range_ls` | path (+content / edits) | files under `SRC` on the host, path-confined |
+| `range_list` | – | configured ranges, SRC paths and whether root/ is unpacked (seed state is not implemented) |
+| `range_init` | `name`, local `stage3` path, `src`, `distfiles`, `pkgdir`, `platform?` | implemented: mkdir, unpack local stage3, copy resolv.conf; URL download and pinned-nade `seed` remain planned |
+| `range_exec` | `name`, `argv`, `cwd?`, `timeout_s?` | run inside the chroot as root; returns exit/stdout/stderr and truncation state |
+| `range_read` / `range_write` / `range_edit` / `range_ls` | `name`, relative `path` (+content / edits) | files under the selected range's host `SRC`, symlink traversal refused |
 | `range_destroy` | `name` | remove `root/` (never `SRC`) |
 
 Server runs as root on the host holding the chroot: it needs `CAP_SYS_ADMIN` (mount ns)
-and `CAP_SYS_CHROOT`. The token is the auth boundary; the connector's per-tool permission
-list is the second.
+and `CAP_SYS_CHROOT`. It binds loopback only. The bearer token, exact Origin allowlist
+when Origin is present, and user-owned HTTPS tunnel form the network boundary; the
+connector's per-tool permission list is an additional restriction. Because `range_exec`
+runs as root inside a chroot (not a security boundary against hostile code), only trusted
+development operations may be sent to it.
 
 ### Why a tunnel, and what the user does
 
