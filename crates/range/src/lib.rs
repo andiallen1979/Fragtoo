@@ -6,6 +6,7 @@
 //! The Streamable HTTP MCP server is built over these same operations.
 
 mod srcfs;
+pub mod mcp;
 
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
