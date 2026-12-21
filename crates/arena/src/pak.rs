@@ -166,6 +166,18 @@ impl PakDescriptor {
                 self.recipe, manifest.cp
             )));
         }
+        let revision = if manifest.revision == 0 {
+            String::new()
+        } else {
+            format!("-r{}", manifest.revision)
+        };
+        let expected_recipe = format!("{}-{}{}.ebuild", cp_parts[1], manifest.version, revision);
+        if parts[3] != expected_recipe {
+            return Err(PakError::Invalid(format!(
+                "recipe filename {:?} does not match package version {:?} revision {} (expected {:?})",
+                parts[3], manifest.version, manifest.revision, expected_recipe
+            )));
+        }
 
         let recipe_path = regular_file(root, &self.recipe)?;
         let actual = hash_file(&recipe_path)?;
@@ -561,6 +573,17 @@ mod tests {
         wrong.cp = "app-editors/example".into();
         let err = descriptor.validate_for_manifest(&root.0, &wrong).unwrap_err();
         assert!(err.to_string().contains("does not match package identity"));
+    }
+
+    #[test]
+    fn refuses_recipe_version_mismatch() {
+        let (root, mut descriptor) = fixture();
+        descriptor.recipe = "repo/app-misc/example/example-2.0.ebuild".into();
+        root.write(&descriptor.recipe, b"EAPI=8\\n");
+        let recipe_digest = hash_file(&root.0.join(&descriptor.recipe)).unwrap();
+        let manifest = source_manifest(&recipe_digest);
+        let err = descriptor.validate_for_manifest(&root.0, &manifest).unwrap_err();
+        assert!(err.to_string().contains("does not match package version"));
     }
 
     #[test]
