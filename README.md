@@ -55,10 +55,12 @@ requirements are documented in [RANGE-IMPLEMENTATION.md](docs/RANGE-IMPLEMENTATI
 The next builder milestone remains one verified source pak → one binary nade, followed by
 the complete pak set (all planned roster members, init branches, `@kit` and arena's own
 pak) before the first release nade set. See [the bootstrap milestone](docs/BOOTSTRAP-PAK-TO-NADE.md)
-and [the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). Still unfinished:
-complete Manifest algorithm/signature support, full eclass and source-input closure,
-the hermetic build workspace, rootless recipe runner, install-metadata sidecar, and
-packaging the resulting `$D` into a signed binary nade.
+and [the proposed pak payload contract](docs/PAK-FORMAT-V1-PROPOSAL.md). The pinned recipe environment is now built by `arena::buildenv` from the pak's
+signed timestamp and fingerprint, with stable paths, locale, timezone, `@kit` PATH order,
+prefix-map flags and umask. Still unfinished: full Manifest algorithm/signature support,
+complete eclass and source-input closure, the hermetic build workspace, the unprivileged
+recipe phase runner, install-metadata sidecar, and packaging the resulting `$D` into a
+signed binary nade.
 
 Design and agreed conventions: see `PLAN.md`.
 
