@@ -6,9 +6,10 @@
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
 /// Errors while reading or validating a source pak payload.
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 pub enum PakError {
     Io { path: PathBuf, source: io::Error },
     Invalid(String),
+    Envelope(grin::Error),
 }
 
 impl fmt::Display for PakError {
@@ -23,6 +25,7 @@ impl fmt::Display for PakError {
         match self {
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Invalid(message) => f.write_str(message),
+            Self::Envelope(source) => write!(f, "source pak envelope: {source}"),
         }
     }
 }
@@ -32,6 +35,7 @@ impl std::error::Error for PakError {
         match self {
             Self::Io { source, .. } => Some(source),
             Self::Invalid(_) => None,
+            Self::Envelope(source) => Some(source),
         }
     }
 }
@@ -58,6 +62,92 @@ pub struct PakDistfile {
     pub uri: String,
     pub size: u64,
     pub blake3: String,
+}
+
+/// A source pak whose signed envelope and inner descriptor have both been
+/// checked and whose payload has been extracted to a new private directory.
+#[derive(Debug)]
+pub struct ValidatedPak {
+    pub manifest: grin::Manifest,
+    pub descriptor: PakDescriptor,
+    pub extracted_root: PathBuf,
+    pub summary: grin::ExtractSummary,
+}
+
+/// Verify and extract a source pak, then validate its inner descriptor against
+/// the signed outer manifest. A trusted public key is mandatory: this path
+/// never treats an unverified signature as sufficient provenance.
+///
+/// The destination must not exist. Its parent directory must be private to
+/// the caller so another process cannot race the existence check or tamper
+/// with the extracted tree while it is being validated.
+pub fn extract_and_validate<R: Read + Seek>(
+    reader: &mut R,
+    destination: &Path,
+    key: &VerifyingKey,
+) -> Result<ValidatedPak, PakError> {
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| io_error(Path::new("<pak stream>"), e))?;
+    let opened = grin::open(reader).map_err(PakError::Envelope)?;
+    let manifest = opened.manifest;
+
+    if manifest.kind != grin::Kind::Src {
+        return Err(PakError::Invalid(format!(
+            "expected kind src, got kind {}",
+            manifest.kind
+        )));
+    }
+    if manifest.role.is_some() {
+        return Err(PakError::Invalid(
+            "source pak must not carry a binary role".into(),
+        ));
+    }
+    match fs::symlink_metadata(destination) {
+        Ok(_) => {
+            return Err(PakError::Invalid(format!(
+                "extraction destination already exists: {}",
+                destination.display()
+            )))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_error(destination, e)),
+    }
+
+    reader
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| io_error(Path::new("<pak stream>"), e))?;
+    let summary = match grin::extract(reader, destination, Some(key)) {
+        Ok(summary) => summary,
+        Err(error) => {
+            let _ = fs::remove_dir_all(destination);
+            return Err(PakError::Envelope(error));
+        }
+    };
+    if !summary.signed {
+        let _ = fs::remove_dir_all(destination);
+        return Err(PakError::Invalid(
+            "source pak is not signed by the trusted key".into(),
+        ));
+    }
+
+    let descriptor = match PakDescriptor::load(destination).and_then(|descriptor| {
+        descriptor.validate_for_manifest(destination, &manifest)?;
+        Ok(descriptor)
+    }) {
+        Ok(descriptor) => descriptor,
+        Err(error) => {
+            let _ = fs::remove_dir_all(destination);
+            return Err(error);
+        }
+    };
+
+    Ok(ValidatedPak {
+        manifest,
+        descriptor,
+        extracted_root: destination.to_path_buf(),
+        summary,
+    })
 }
 
 impl PakDescriptor {
@@ -410,7 +500,6 @@ mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
     use grin::{Built, Compression, Fingerprint, Kind, Manifest, Origin, PackRequest, PayloadInfo, UseSet};
-    use std::io::{Seek, SeekFrom};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -550,27 +639,42 @@ mod tests {
         assert!(summary.signed);
 
         let mut file = File::open(&archive).unwrap();
-        let verified = grin::verify(&mut file, Some(&signing_key.verifying_key())).unwrap();
-        assert!(verified.signed);
-        assert_eq!(verified.opened.manifest.kind, Kind::Src);
-        assert!(verified.opened.manifest.role.is_none());
-        assert_eq!(verified.nade_id, summary.nade_id);
-
-        file.seek(SeekFrom::Start(0)).unwrap();
         let extracted = output.0.join("extracted");
-        let unpacked = grin::extract(
-            &mut file,
-            &extracted,
-            Some(&signing_key.verifying_key()),
+        let validated =
+            extract_and_validate(&mut file, &extracted, &signing_key.verifying_key()).unwrap();
+        assert!(validated.summary.signed);
+        assert_eq!(validated.summary.nade_id, summary.nade_id);
+        assert_eq!(validated.manifest.kind, Kind::Src);
+        assert!(validated.manifest.role.is_none());
+        assert_eq!(validated.descriptor, descriptor);
+        assert_eq!(validated.extracted_root, extracted);
+    }
+
+    #[test]
+    fn refuses_an_unsigned_pak_when_a_trusted_key_is_required() {
+        let (root, descriptor) = fixture();
+        let recipe_digest = hash_file(&root.0.join(&descriptor.recipe)).unwrap();
+        let manifest = source_manifest(&recipe_digest);
+
+        let output = TempRoot::new();
+        let archive = output.0.join("unsigned.pak");
+        grin::write_file(
+            &archive,
+            &PackRequest {
+                root: &root.0,
+                manifest,
+                compression: Compression::default(),
+                key: None,
+            },
         )
         .unwrap();
-        assert_eq!(unpacked.nade_id, summary.nade_id);
 
-        let parsed = PakDescriptor::load(&extracted).unwrap();
-        assert_eq!(parsed, descriptor);
-        parsed
-            .validate_for_manifest(&extracted, &verified.opened.manifest)
-            .unwrap();
+        let mut file = File::open(&archive).unwrap();
+        let destination = output.0.join("must-not-remain");
+        let trusted_key = SigningKey::from_bytes(&[23; 32]).verifying_key();
+        let err = extract_and_validate(&mut file, &destination, &trusted_key).unwrap_err();
+        assert!(err.to_string().contains("unsigned"));
+        assert!(!destination.exists());
     }
 
     #[test]
