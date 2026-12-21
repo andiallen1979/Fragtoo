@@ -94,13 +94,14 @@ nades, one asset per nade (≤1000 assets/release, each <2 GiB, no stated total/
 Channel = `<TARGET>/<VER>`. Client pins the builder's public key; no recipe runs from the
 network on a user's machine. Cloud-drive repo sources: dropped.
 
-Current code names (`tcfg`, `tbuild`, `tcore`) stay until the rename lands with the fork.
+Current crate/binary names (`tcfg`, `tcore`, `grin`, `arena`, `range`) are the product names. The former standalone `tbuild` wrapper is retired; the builder path belongs to `arena`.
 
 | Part | Name | Status |
 |---|---|---|
-| Config curator for one target's Portage config layer | `tcfg` | this milestone |
-| Build wrapper: one-shot qcow2 → nbd → btrfs → chroot → emerge → collect → tear down | `tbuild` | next |
-| shared library (no user-facing name) | `tcore` | this milestone |
+| Config curator for one target's Portage config layer | `tcfg` | current workspace tool |
+| Shared library (no user-facing name) | `tcore` | current workspace crate |
+| Binary package manager and builder (one binary, client + builder verbs) | `arena` | client path implemented; pak builder and release verbs in progress |
+| Persistent bootstrap and test chroot, CLI + future MCP server | `range` | CLI foundation implemented; BHOST validation, seed init and MCP pending |
 
 ## Flow — binary first (agreed 2026-12-21)
 
@@ -341,23 +342,24 @@ recorded and that record is the combo's **variant basis**.
 
 ### The steps
 
-1. **A stage3 chroot on disk on `BHOST`.** Unpack the newest amd64 stage3 into a
-   directory — no qcow2, no nbd, no mkfs. Render the loadout as `/etc/portage` and
-   `/etc/kernel/config.d`, put distfiles, the source tree and `PKGDIR` in by bind mount.
-   `range` is the tool (`range init`, `range exec`; see "range" below).
+1. **A stage3 chroot on disk on `BHOST`.** Unpack the authenticated official amd64
+   stage3 into a persistent directory — no qcow2, no nbd, no mkfs. Render the loadout as
+   `/etc/portage` and `/etc/kernel/config.d`; bind the source tree, distfiles and
+   `PKGDIR` at their identical absolute paths inside the chroot. `range` is the tool
+   (`range init`, `range list`, `range exec`; see "range" below).
    - **Which stage3: the standard multilib glibc `stage3-amd64-systemd`** (the same
      variant `BHOST` itself is on, 23.0 profile) — it brings the full C toolchain and
      Portage, which is all the bootstrap needs. Not hardened, llvm/clang, musl, nomultilib
      or desktop: each changes the libc ABI, the default compiler or the flags the first
      paks/nades would inherit, and the fingerprint has to match the target platform
-     (`arch amd64`, `abi glibc`, multilib, `march znver5`). Its init is never booted — the
-     stage3 is toolchain and profile defaults, nothing else.
+     (`arch amd64`, `abi glibc`, multilib, `march znver5`). Its init is never booted —
+     the stage3 is toolchain and profile defaults, nothing else.
    - Alongside it: the Gentoo repository synced (the map import), and the host's
      `/var/cache/binpkgs` and `/var/cache/distfiles` bind-mounted (sources already fetched
      are not fetched again; `resolv.conf` copied so the rest can be).
    - **The chroot's `make.conf` is the host's `make.conf`** with `COMMON_NAME`/`VVV`
-     swapped for `TARGET`/`VER`/`VARIANT`, `PKGDIR`/`NADEDIR`/`PAKDIR` pointed into the
-     variant tree (`…/<TARGET>/<VER>/<VARIANT>/pkgs|nade`, `…/<TARGET>/<VER>/pak`),
+     swapped for `TARGET`/`VER`/`VARIANT`, `PKGDIR`/`NADEDIR`/`PAKDIR` pointed into
+     the variant tree (`…/<TARGET>/<VER>/<VARIANT>/pkgs|nade`, `…/<TARGET>/<VER>/pak`),
      `DISTDIR="/var/cache/distfiles"`, and **`binpkg-multi-instance` dropped from
      `FEATURES`**. Portage does not drive builds at bootstrap (relations only), so it
      writes no binpkgs either way — if any Portage-built binpkg ever is made, it lands
@@ -370,17 +372,17 @@ recorded and that record is the combo's **variant basis**.
    `server` (the hosting role), `graphical` (Wayland, X), or a desktop family on top of
    it (`kde`, `gnome`, `plasma-mobile`, `xfce`, `lxqt`) — written as that stage's
    `USE` / `package.use` deltas. The slot name is the stage name (`base`, `server`,
-   `graphical`, `kde`, …); that is
-   `VARIANT` in the chroot's make.conf, and each stage gets its slot under
-   `<TARGET>/<VER>/<VARIANT>/`.
+   `graphical`, `kde`, …); that is `VARIANT` in the chroot's make.conf, and each stage
+   gets its slot under `<TARGET>/<VER>/<VARIANT>/`. Fragtoo has one init system:
+   systemd, with no `INIT` or init-family variant axis.
 3. **Gentoo at bootstrap: discovery and toolchain — nothing more.** No pipeline runs
    through Portage. Two uses:
    - **discovery** — read the synced tree to learn what the package model must carry:
-     what an ebuild declares, how USE resolves and what `RDEPEND`/`BDEPEND`/`DEPEND` look
-     like after it (`emerge --pretend` as the reference, `portageq`/`equery` for flag
-     detail), the eclass bodies, and what a build leaves behind (`$WORKDIR`, the build
-     log, the saved environment) — this is what the `pak` and `nade` schemas and arena's
-     own logic are written against.
+     what an ebuild declares, how USE resolves and what `RDEPEND`/`BDEPEND`/`DEPEND`
+     look like after it (`emerge --pretend` as the reference, `portageq`/`equery` for
+     flag detail), the eclass bodies, and what a build leaves behind (`$WORKDIR`, the
+     build log, the saved environment) — this is what the `pak` and `nade` schemas and
+     arena's own logic are written against.
    - **toolchain** — the stage3's gcc / binutils / glibc / make, plus rustc/cargo, to
      compile `arena` itself.
    The recipe-of-record for the schema comes from what is read here; the tree's
@@ -389,27 +391,31 @@ recorded and that record is the combo's **variant basis**.
    can turn a pak into a nade:
    - `cargo build` the `arena` source against the stage3 toolchain — by hand, no
      `emerge`.
-   - **The test**: take one `.pak` (recipe + source inputs), run `arena build` on it, it
-     resolves the package, runs the recipe's phases itself (bash forked as an
-     unprivileged `builder` + the sidecar shim), and writes a `.nade` into the combo's
-     slot that verifies (`grin::verify`).
-   - Nothing else is wired yet — one package, one pak, one nade, end to end. When that
-     passes, the same arena takes the whole pak stack per `VARIANT`: resolves the roster
-     of a combo, runs each recipe, writes the nades, and records the **basis document** —
-     per package `{cpv, use: […], configure: <digest>, deps, slot}`, canonical JSON,
-     whose BLAKE3 is the combo's **variant basis**; every nade it produced carries that
-     hex in its manifest (`basis`).
+   - **The test**: take one `.pak` (recipe + source inputs), run the future
+     `arena build <FILE.pak>` path, let arena resolve the package and run its recipe
+     phases itself (bash forked as an unprivileged `builder` + the sidecar shim), and
+     write one `.nade` that verifies with `grin::verify`.
+   - This is one engineering smoke test: one package, one pak, one nade, end to end.
+     It proves the source-builder path before the complete package set is assembled.
    - The configure evidence is the configure-phase slice of arena's own build log
      (digest + head recorded, text not carried in signed bytes).
-5. **Build the base set — `@base` from its paks.** Now the same arena runs the whole
-   `base` stage from paks to nades: the closed `@base` roster (see "Base install —
-   `@base`, the standard base") — layout and `os-release`, the C library, `sys-apps/systemd`
-   (PID 1, udevd, logind, journald, tmpfiles, sysusers) and `sys-apps/dbus`, the core
-   userland, archives, users/auth, devices and module helpers, timezone, procps /
-   iproute2 / iputils, and `sys-apps/arena` itself. Every member is built by arena from its pak into
-   the combo's `nade/` slot; the basis document is recorded as the nades are written.
-   **This is the first release point — `@base` stands on its own.**
-6. **Kernel, firmware, modules — the next paks to finish into nades.** The same run
+5. **Establish the complete pak set before the first release nades.** Build/import paks
+   for the entire planned roster and every planned stage/variant, all `@kit` groups,
+   kernel/firmware packages, and arena itself. Each pak carries the exact recipe,
+   `Manifest`, required AUX files, complete eclass closure, and pinned distfiles. Do
+   not begin the first release nade set from a partial roster.
+   - **Arena rebuilds itself from its own pak at this point.** The bootstrap binary
+     compiled with the Gentoo stage3 toolchain is replaced by arena built from its own
+     verified pak. The release mechanism is then built from the same pak set it will
+     build and publish; it is no longer a BHOST-only binary.
+6. **Build the first nade set from the complete pak set.** Start with `@base`: layout
+   and `os-release`, the C library, `sys-apps/systemd` (PID 1, udevd, logind, journald,
+   tmpfiles, sysusers) and `sys-apps/dbus`, the core userland, archives, users/auth,
+   devices and module helpers, timezone, procps / iproute2 / iputils, and
+   `sys-apps/arena`. Every member is built by arena from its pak into the combo's
+   `nade/` slot; the basis document is recorded as the nades are written. **This is the
+   first release point — `@base` stands on its own.**
+7. **Kernel, firmware, modules — the next paks to finish into nades.** The same run
    continues with kernel flavours as package names: `sys-kernel/fragtoo-linux` (kernel,
    `System.map`, config, in-tree modules, module index) and its
    `sys-kernel/fragtoo-linux-headers`, then further flavours as wanted
@@ -417,42 +423,41 @@ recorded and that record is the combo's **variant basis**.
    `sys-firmware/linux-firmware-<family>`; then the module nades, each bound to the
    kernel `abi` it was built against (see "Kernel — kernel nades by flavour, modules as
    nades bound to an ABI"). `abi8`, `kver = <upstream>-fragtoo.<abi8>`,
-   `CONFIG_MODVERSIONS=y`; a module nade matches only the kernel nade carrying that abi.
-   Every kernel nade provides `virtual/kernel`; flavours and versions install side by side.
-7. **Test-build an install of those nades.** A clean root (a range — not a stage3) is
+   `CONFIG_MODVERSIONS=y`; a module nade matches only the kernel nade carrying that
+   abi. Every kernel nade provides `virtual/kernel`; flavours and versions install side
+   by side.
+8. **Test-build an install of those nades.** A clean root (a range — not a stage3) is
    filled from the nades alone: `arena plan`, then `arena build` installs the base set,
-   the kernel, firmware and modules into it. Check the installed result: `/etc/os-release`
-   reads fragtoo with the channel's `VERSION_ID` / `BUILD_ID`, the base userland runs,
-   `alternatives` point at their targets, the module index lists the kernel's modules,
-   file capabilities survived, and the usr-merged layout is as specified. No Gentoo tool
-   in the root — this is the first install done entirely from nades.
-8. **Then arena builds its own pak.** With the nade stack in hand, the mechanism is
-   rebuilt from its own pak (which replaces the binary we compiled by hand), installed
-   into a fresh chroot and exercised against the recorded variant basis. The subsequent
-   build is `arena` built by `arena` — the self-hosted point. Without the pak set there
-   is no way to rebuild the mechanism itself.
+   the kernel, firmware and modules into it. Check the installed result:
+   `/etc/os-release` reads fragtoo with the channel's `VERSION_ID` / `BUILD_ID`, the
+   base userland runs, `alternatives` point at their targets, the module index lists
+   the kernel's modules, file capabilities survived, and the usr-merged layout is as
+   specified. No Gentoo tool in the root — this is the first install done entirely
+   from nades.
 9. **Gate: the first build that runs start to finish with nothing failing.** Its inputs
    and outputs — paks, nades, rendered seed — are pinned as the reference set. The same
    paks are built a second time in a second fresh chroot and every `nade_id` must match
-   (see "Reproducible builds" under Build execution). Nothing before it counts as a release.
-10. **Test beds — a clean chroot per test.** Seed a range from the pinned nades with the
-   stage's roster (see "Test beds" under range). Run the full-scope packages in it: a
-   package passes only if it builds from its pak, installs and its checks pass. A failed
-   test bed is destroyed and reseeded — never patched up in place, or the next result
-   means nothing.
-11. **Use that build to make a new chroot.** A fresh root is seeded from the pinned nades —
-   not from a Gentoo stage3 — filled out by the same sequence, and built once more. This
-   chroot is the one handed to Yukie to run commands in (over the HTTPS bridge), and it
-   is the proof the set is self-sufficient: no Gentoo tool in it.
-12. **Afterwards** the loop is: change → build → gate → test beds → the next chroot. The
-   stage3 is history; `BHOST` is just the machine that happened to run step 1.
-13. **Grow the tree — the release points above `@base`.** The same arena builds the next
-   stage's set from its paks: `@server` (the hosting role, see "Server role"), and the
-   display branch — `@graphical` (Wayland, X), then each desktop family (`kde`, `gnome`,
-   `xfce`, `lxqt`, `plasma-mobile`) as its own stage. Each stage has its own
-   install-test gate: a `@server` root serves the hosting stack; a `@graphical` root
-   starts a display; a `@kde` root starts a Plasma session. See "Growth — release
-   points".
+   (see "Reproducible builds" under Build execution). Nothing before it counts as a
+   release.
+10. **Test beds — a clean chroot per test run.** Seed a fresh range from the pinned
+    nades with the stage's roster (see "Test beds" under range). Run the full-scope
+    packages in it: a package passes only if it builds from its pak, installs and its
+    checks pass. Fragtoo is systemd-only, so there are no init-family variants or
+    per-init test beds. A failed test bed is destroyed and reseeded — never patched up
+    in place, or the next result means nothing.
+11. **Use that build to make a new chroot.** A fresh root is seeded from the pinned
+    nades — not from a Gentoo stage3 — filled out by the same sequence, and built once
+    more. This chroot is the one handed to Yukie to run commands in (over the HTTPS
+    bridge), and it is the proof the set is self-sufficient: no Gentoo tool in it.
+12. **Afterwards** the loop is: change → build → gate → test beds → the next chroot.
+    The stage3 is history; `BHOST` is just the machine that happened to run step 1.
+13. **Grow the tree — the release points above `@base`.** The same arena builds the
+    next stage's set from its paks: `@server` (the hosting role, see "Server role"),
+    and the display branch — `@graphical` (Wayland, X), then each desktop family
+    (`kde`, `gnome`, `xfce`, `lxqt`, `plasma-mobile`) as its own stage. Each stage
+    has its own install-test gate: a `@server` root serves the hosting stack; a
+    `@graphical` root starts a display; a `@kde` root starts a Plasma session. See
+    "Growth — release points".
 
 ### Gentoo's part at bootstrap — discovery and toolchain
 
@@ -1295,44 +1300,25 @@ tcfg [--root DIR] <target> why <pkg> [flag]
 
 `<target>` is a stack target name or `HOST`.
 
-## tbuild (next milestone)
+## Builder path — arena owns the one-shot build (supersedes tbuild)
 
-One run, one target, clean room; nothing persists except the outputs:
+The former standalone `tbuild` proposal (QCOW2 → NBD → Btrfs → chroot → `emerge` →
+collect → tear down) is retired. It is not the bootstrap architecture and no separate
+`tbuild` binary is planned.
 
-1. fresh stage3 (latest online) → `qemu-img create -f qcow2` → `qemu-nbd --discard=unmap`
-2. `mkfs.btrfs -m single -d single`, mount `compress=zstd:3,noatime,discard=async`
-3. unpack stage3, render the target layer as `/etc/portage`, bind:
-   distfiles rw, `/var/cache/binpkgs/${TARGET}/${VER}` rw, repo ro, tmp rw, proc/sys/dev
-4. `chroot … emerge …`
-5. outputs kept: binpkgs under `/var/cache/binpkgs/<TARGET>/<VER>`, a built stage3 tarball,
-   a bootable live USB ISO. Everything else is removed (qcow2, nbd, mounts, working copy).
+There are two different environments, with different lifetimes:
 
-**Every package is built out-of-host — including `HOST`'s own.** Arch's devtools
-(`makechrootpkg`) is the reference: a build runs in a clean chroot seeded from `base-devel`,
-with the machine handing in only read-only inputs and a staging dir; the live system never
-compiles what it runs. Once fragtoo exists — it carries binary toolchains and source
-packages for every package it ships — this rule is valid for all of them:
+- `range` is the persistent, on-disk chroot on BHOST and later the clean test/handoff
+  chroot. Its mount namespace is private per `range exec`; the chroot root persists.
+- `arena` owns the package build lifecycle. Its builder verbs (`loadout`, `spawn`,
+  `drop`) curate a target, run the clean package build and publish signed nades/channel
+  indexes. The builder and client are the same `arena` binary.
 
-- Every target — `HOST` included — is a loadout pinned to a platform and built by the same
-  `spawn`: fresh qcow2, the fragtoo seed (or a Gentoo stage3, bootstrap only), rendered
-  layer, throwaway.
-- The **live `HOST`** is only an *installer*: it curates its own layer (`tcfg HOST …` on live
-  `/etc/portage` and `/etc/kernel/config.d`), runs `spawn HOST` on the fragtoo builder to
-  produce signed nades, then installs them with `arena build` from its own PKGDIR. Nothing
-  compiles against the running root; no package can link the host's `CFLAGS`, headers or
-  stale libs, because they are not in the chroot except as the layer says.
-- Consequence: `HOST` packages are reproducible and shareable — any channel built for that
-  platform + loadout (`<TARGET>/<VER>`, platform e.g. a `znver5` one) serves any machine
-  matching the fingerprint with the same loadout.
-- **Bootstrap is the one exception, and only on `BHOST`.** The stage3 chroot on `BHOST`
-  is where `arena` is first built by hand with Gentoo's toolchain (and Gentoo is read for
-  discovery) — see the bootstrap section: not a fragtoo machine, and it does not follow
-  the rule because fragtoo does not exist on it yet. The moment the first clean build
-  exists — fragtoo's binary toolchains and source packages for everything it carries —
-  the rule holds for every fragtoo-built package, `HOST` included, and `BHOST` drops out
-  of the picture.
-- Recovery does not use `emerge --resume`: a failed run keeps its image only for inspection
-  and the next run starts clean.
+During bootstrap only, a Gentoo stage3 range supplies the initial toolchain and package
+tree for discovery. It is not the long-term builder image and Portage/`emerge` is not the
+package build pipeline. After the first clean nade set, new build/test roots are seeded
+from pinned nades, not a stage3. Recipe phases are executed by arena as the unprivileged
+`builder`; the root-side orchestrator and install-metadata sidecar are described below.
 
 ## Build execution — no root for recipes, LTO + PGO for the tools (agreed 2026-12-21)
 
