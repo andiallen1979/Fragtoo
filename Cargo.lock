@@ -12,6 +12,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tcore",
  "time",
  "zstd",
