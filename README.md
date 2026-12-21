@@ -87,10 +87,13 @@ range [--base DIR] list
 sudo range [--base DIR] init bootstrap --stage3 <stage3.tar.xz> --src <SRC> --distfiles <DISTFILES> --pkgdir <PKGDIR> [--platform <id>]
 sudo range [--base DIR] exec bootstrap [--cwd <guest-dir>] [--timeout <seconds>] -- <command> [args...]
 sudo range [--base DIR] destroy bootstrap
+sudo range [--base DIR] mcp [--listen 127.0.0.1:8787] [--token-file /etc/range/token] [--allowed-origin <origin>]...
 ```
 
-See [RANGE-IMPLEMENTATION.md](docs/RANGE-IMPLEMENTATION.md) for the mount layout, privilege
-requirements, input authentication warning and current exclusions (MCP and URL download).
+The MCP server exposes range lifecycle, command execution and SRC file tools over
+stateless Streamable HTTP. It binds loopback only and requires a protected bearer token.
+See [RANGE-IMPLEMENTATION.md](docs/RANGE-IMPLEMENTATION.md) for setup, Origin policy,
+tunnel guidance, privilege requirements and the still-pending pinned-nade seed path.
 
 ### grin (the `.nade` format)
 
