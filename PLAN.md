@@ -1320,7 +1320,31 @@ package build pipeline. After the first clean nade set, new build/test roots are
 from pinned nades, not a stage3. Recipe phases are executed by arena as the unprivileged
 `builder`; the root-side orchestrator and install-metadata sidecar are described below.
 
-## Build execution — no root for recipes, LTO + PGO for the tools (agreed 2026-12-21)
+## Build execution
+
+### Pinned environment contract — implemented in `arena::buildenv`
+
+Before the phase runner is allowed to execute a recipe, arena constructs the build's
+environment from the verified source pak and selected `@kit` groups:
+
+- `SOURCE_DATE_EPOCH` is the Unix timestamp parsed from the signed outer manifest's
+  RFC 3339 `built.at`; invalid and pre-epoch values are refused.
+- `USER=root`, `LOGNAME=root`, `HOME=/build/home`, `SHELL=/bin/bash`,
+  `LANG=C`, `LC_ALL=C`, `TZ=UTC`, and `umask 022` are fixed.
+- The build tree is always `/build/<category>/<package>`, with fixed `work`,
+  `temp`, and `image` directories. The verified pak root supplies `EBUILD`,
+  `DISTDIR`, `FILESDIR` and `ECLASSDIR`.
+- `PATH` preserves the caller-supplied order of `@kit` binary directories, then
+  appends the standard system paths.
+- The fingerprint's `CFLAGS` are extended with file-, debug- and macro-prefix-map
+  flags for `/build`, avoiding host build-path leakage into compiler output.
+
+This module only constructs a deterministic environment contract; it does not create
+the clean chroot, drop privileges, invoke bash, implement EAPI helpers, or execute any
+recipe phase. The next implementation layer must consume this contract while running
+the recipe as the unprivileged `builder`, never as root.
+
+ — no root for recipes, LTO + PGO for the tools (agreed 2026-12-21)
 
 Two things taken from Gentoo's practice: an ebuild never compiles as root, and the tools
 themselves are built hard.
