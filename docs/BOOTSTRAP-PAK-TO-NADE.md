@@ -42,7 +42,11 @@ Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The 
 - Resolving `SRC_URI` to prove the descriptor contains every source input the ebuild can request.
 - Proving the complete transitive eclass closure or checking `inherit` calls at execution time.
 - Full Gentoo Manifest hash-algorithm support and Manifest signature verification.
-- A fresh build workspace/chroot, pinned build environment, or rootless phase runner.
+- The pinned build-environment contract is implemented in `arena::buildenv`: source
+  `built.at` → `SOURCE_DATE_EPOCH`, C locale/UTC, fixed `/build/<cat>/<pkg>` paths,
+  ordered `@kit` PATH, compiler prefix maps and `umask 022`.
+- A fresh build workspace/chroot, unprivileged phase runner, install-metadata sidecar,
+  and the actual pak-to-nade pack-and-verify path.
 - The fakeroot-style install shim and sidecar for ownership, device nodes and capabilities.
 - Packing `$D` into a binary nade, reopening it with `grin`, and the `arena build <FILE.pak>` command path.
 
