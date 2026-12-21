@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s import/READY
-          test "$(find import -maxdepth 1 -name 'source-*.b64' -type f | wc -l)" -eq 13
+          test "$(find import -maxdepth 1 -name 'source-*.b64' -type f | wc -l)" -eq 31
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
           for part in $(find import -maxdepth 1 -name 'source-*.b64' -type f | sort); do
