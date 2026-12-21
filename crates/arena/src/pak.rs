@@ -706,6 +706,28 @@ mod tests {
     }
 
     #[test]
+    fn refuses_manifest_ebuild_sha512_mismatch() {
+        let (root, _) = fixture();
+        let path = root.0.join("metadata/Manifest");
+        let manifest = fs::read_to_string(&path).unwrap();
+        let wrong = manifest.replacen(&sha512_hex(b"EAPI=8\nDESCRIPTION=\"example\"\n"), &"0".repeat(128), 1);
+        fs::write(path, wrong).unwrap();
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("EBUILD \"example-1.0.ebuild\" SHA512 mismatch"));
+    }
+
+    #[test]
+    fn refuses_manifest_aux_sha512_mismatch() {
+        let (root, _) = fixture();
+        let path = root.0.join("metadata/Manifest");
+        let manifest = fs::read_to_string(&path).unwrap();
+        let wrong = manifest.replacen(&sha512_hex(b"--- a/example.c\n+++ b/example.c\n"), &"0".repeat(128), 1);
+        fs::write(path, wrong).unwrap();
+        let err = PakDescriptor::load(&root.0).unwrap_err();
+        assert!(err.to_string().contains("AUX \"fix.patch\" SHA512 mismatch"));
+    }
+
+    #[test]
     fn refuses_manifest_without_selected_distfile_record() {
         let (root, _) = fixture();
         let path = root.0.join("metadata/Manifest");
