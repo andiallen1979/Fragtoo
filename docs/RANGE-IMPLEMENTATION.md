@@ -1,0 +1,103 @@
+# range: persistent chroot bootstrap tool
+
+Status: **CLI foundation implemented on development; real BHOST mount/chroot smoke test pending.**
+
+`range` is the persistent chroot described in the range section of `PLAN.md`. It is not
+a one-shot image builder: it keeps an unpacked root on disk, while each execution gets a
+private mount namespace so temporary mounts disappear when the command exits.
+
+## Implemented CLI
+
+Build it from the workspace:
+
+```sh
+cargo build --release -p range
+```
+
+The default range directory is `/var/lib/ranges`. Use `--base DIR` before the command
+for a non-default location.
+
+### Initialize a stage3 range
+
+```sh
+sudo range init bootstrap \
+  --stage3 /path/to/verified-stage3-amd64-systemd.tar.xz \
+  --src /absolute/path/to/Fragtoo \
+  --distfiles /var/cache/distfiles \
+  --pkgdir /var/cache/binpkgs/fragtoo/bootstrap \
+  --platform amd64-glibc-znver5
+```
+
+The current init command accepts a local archive path. It requires root, extracts with
+GNU tar using numeric ownership and xattrs, copies the BHOST `/etc/resolv.conf` into the
+stage3 root, and writes `range.conf`. The source, distfiles and package-output paths must
+already exist as directories; all are canonicalized and stored as absolute paths.
+
+**Authenticate the stage3 archive before running init.** This first CLI slice does not
+download stage3 archives or verify their upstream signatures/checksums itself.
+
+### List and remove
+
+```sh
+sudo range list
+sudo range destroy bootstrap
+```
+
+Destroy removes only `/var/lib/ranges/bootstrap/root`. It deliberately keeps
+`range.conf`, the host source tree, distfiles and package-output directory. Re-initialize
+with the same name only after removing or moving the existing range directory yourself;
+init never overwrites a range.
+
+### Execute inside the range
+
+```sh
+sudo range exec bootstrap --cwd /home/allen/src/Fragtoo --timeout 3600 -- cargo test --workspace --locked
+```
+
+Execution requires root, `CAP_SYS_ADMIN` and `CAP_SYS_CHROOT`. The child:
+
+1. creates a new mount namespace and makes mount propagation private;
+2. mounts `proc`, `devtmpfs`, `devpts`, and a `noexec,nodev,nosuid` tmpfs on `/tmp`;
+3. bind-mounts `SRC`, `DISTFILES`, and `PKGDIR` at the same absolute paths inside the range;
+4. chroots, changes to the requested guest working directory and execs the argv directly.
+
+The command environment is cleared and rebuilt with a small PATH, root HOME, C locale and
+UTC. It does not invoke a shell unless the caller explicitly asks for one (for example,
+`-- bash -lc 'cargo test --workspace'`). stdout and stderr are drained concurrently and
+capped at 1 MiB each; timeouts kill the command's process group. The result carries exit
+code, timeout state, captured output, truncation flags and duration.
+
+## Safety and limitations of this slice
+
+- The stage3 archive is a privileged input. Only initialize from a separately authenticated
+  official archive.
+- This is a privileged developer chroot, not a security boundary for untrusted users.
+  Commands run as root and the configured SRC, DISTFILES and PKGDIR binds are writable by
+  design. Do not run untrusted commands in it.
+- Mounts are private to the execution namespace; they do not persist on BHOST.
+- `destroy` never removes SRC or cache paths.
+- The CLI currently supports a local stage3 archive, not an HTTPS URL.
+- The Streamable HTTP JSON-RPC MCP server and source-file tools (`range_read/write/edit/ls`)
+  are not implemented yet.
+- `range init --from <channel|pinned nades>` for later clean test beds is not implemented.
+- No BHOST mount/chroot execution has been performed by GitHub CI. The first operational
+  validation must run on the intended Gentoo BHOST with mount namespace and chroot
+  capabilities available.
+
+## Yukie's bootstrap order to preserve
+
+The v24 bootstrap note narrows the sequence after the stage3 range exists:
+
+1. establish the complete pak set first: every package in the planned roster, all declared
+   init branches, all `@kit` paks, and arena's own pak;
+2. rebuild arena from its own pak, replacing the bootstrap binary compiled with the
+   Gentoo stage3 toolchain;
+3. build the first nades for every init variant in the selected loadout;
+4. run the clean start-to-finish reproducibility gate and pin paks, nades and seed;
+5. create a clean test range per init family; destroy and reseed a failed test bed rather
+   than repairing it in place;
+6. seed a fresh chroot from the pinned nades (not stage3) and hand that self-sufficient
+   environment to Yukie over the HTTPS MCP bridge.
+
+The one-pak-to-one-nade test remains the engineering smoke test for the builder. It is not
+a substitute for assembling the complete pak set before the first release nades are made.
