@@ -283,8 +283,8 @@ mod tests {
     fn accepts_character_and_block_device_records() {
         let char_device = one(r#"{"kind":"device","version":1,"path":"dev/null","mode":8192,"major":1,"minor":3}"#).unwrap();
         let block_device = one(r#"{"kind":"device","version":1,"path":"dev/sda","mode":24576,"major":8,"minor":0}"#).unwrap();
-        assert!(matches!(char_device.records()[0], InstallRecord::Device { major: 1, minor: 3, .. }));
-        assert!(matches!(block_device.records()[0], InstallRecord::Device { major: 8, minor: 0, .. }));
+        assert!(matches!(char_device.records().first(), Some(InstallRecord::Device { major: 1, minor: 3, .. })));
+        assert!(matches!(block_device.records().first(), Some(InstallRecord::Device { major: 8, minor: 0, .. })));
     }
 
     #[test]
