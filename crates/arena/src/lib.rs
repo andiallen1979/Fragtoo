@@ -36,7 +36,7 @@ pub mod lock;
 pub mod merge;
 pub mod module_index;
 pub mod pak;
-pub mod presets;
+pub mod presets;\nmod pak_manifest;
 pub mod resolve;
 pub mod sweep;
 
