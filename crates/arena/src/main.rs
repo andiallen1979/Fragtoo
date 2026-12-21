@@ -449,10 +449,13 @@ fn cmd_pak(root: &Path, args: &[String]) -> Result<i32, String> {
     println!("  recipe: {}", verified.descriptor.recipe);
     println!("  EAPI: {}", verified.descriptor.eapi);
     println!("  eclasses: {}", verified.descriptor.eclasses.len());
-    println!("  build groups: {}", {
-        let groups = verified.descriptor.build_groups.join(", ");
-        if groups.is_empty() { "(none)" } else { &groups }
-    });
+    let groups = verified.descriptor.build_groups.join(", ");
+    let groups = if groups.is_empty() {
+        "(none)".to_string()
+    } else {
+        groups
+    };
+    println!("  build groups: {groups}");
     println!("  distfiles: {}", verified.descriptor.distfiles.len());
     println!("  nade_id: {nade_id}");
     println!("  signature: trusted Ed25519 key verified");
