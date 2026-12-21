@@ -346,7 +346,16 @@ fn regular_file(root: &Path, relative: &str) -> Result<PathBuf, PakError> {
     let parts: Vec<&str> = relative.split('/').collect();
     for (index, part) in parts.iter().enumerate() {
         current.push(part);
-        let metadata = fs::symlink_metadata(&current).map_err(|e| io_error(&current, e))?;
+        let metadata = fs::symlink_metadata(&current).map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                PakError::Invalid(format!(
+                    "pak input {relative:?} is missing (while checking {})",
+                    current.display()
+                ))
+            } else {
+                io_error(&current, e)
+            }
+        })?;
         let is_last = index + 1 == parts.len();
         let valid = if is_last {
             metadata.file_type().is_file()
