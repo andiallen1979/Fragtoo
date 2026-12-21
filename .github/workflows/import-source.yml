@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "import/fragtoo-package-manager-source.tar.xz"
+      - "import/source-*.b64"
 permissions:
   contents: write
 jobs:
@@ -15,16 +15,21 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Expand recovered source tree
+      - name: Verify and expand recovered source tree
         shell: bash
         run: |
           set -euo pipefail
-          archive="import/fragtoo-package-manager-source.tar.xz"
-          test -s "$archive"
+          test -d import
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
+          for part in import/source-*.b64; do
+            test -s "$part"
+            cat "$part"
+          done > "$workdir/source.tar.xz.b64"
+          base64 --decode "$workdir/source.tar.xz.b64" > "$workdir/source.tar.xz"
+          echo "d6449297b94affb753b288a0e7020ddc2663a5b725f394636b0783a8deda0c76  $workdir/source.tar.xz" | sha256sum --check
           mkdir -p "$workdir/source"
-          python3 - "$archive" "$workdir/source" <<'PY'
+          python3 - "$workdir/source.tar.xz" "$workdir/source" <<'PY'
           import pathlib, sys, tarfile
           archive, destination = sys.argv[1], pathlib.Path(sys.argv[2])
           with tarfile.open(archive, "r:xz") as bundle:
@@ -40,8 +45,7 @@ jobs:
               bundle.extractall(destination)
           PY
           cp -a "$workdir/source/." .
-          rm -f "$archive"
-          rmdir import
+          rm -rf import
           rm -f .github/workflows/import-source.yml
           git add -A
           git config user.name "github-actions[bot]"
