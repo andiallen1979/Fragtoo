@@ -541,7 +541,10 @@ mod tests {
 
     fn sha512_hex(bytes: &[u8]) -> String {
         use sha2::Digest;
-        format!("{:x}", sha2::Sha512::digest(bytes))
+        sha2::Sha512::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     struct TempRoot(PathBuf);
