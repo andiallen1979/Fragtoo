@@ -1,0 +1,9 @@
+[package]
+name = "range"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "persistent on-disk chroot ranges for fragtoo bootstrap and test beds"
+
+[dependencies]
+libc = "0.2"
