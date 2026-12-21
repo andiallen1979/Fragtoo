@@ -1,7 +1,7 @@
 # Bootstrap milestone: one source pak to one binary nade
 
-Status: **in progress — signed pak intake and partial Manifest verification implemented; builder execution not started**  
-Scope: first vertical slice from the Bootstrap section of `PLAN.md`, steps 3–4.
+Status: **pak intake and Manifest subset are implemented; rootless builder execution is not started**  
+Scope: one-pak engineering smoke test within the bootstrap sequence; the stage3 chroot is provided by `range`.
 
 ## Why this is next
 
@@ -21,7 +21,7 @@ The older `tbuild (next milestone)` sketch in `PLAN.md` describes a throwaway QC
 - The bootstrap environment is an on-disk Gentoo stage3 chroot.
 - Gentoo supplies the initial compiler/toolchain and is read for package/eclass discovery.
 - Portage is not the package-build pipeline. `arena` runs the recipe phases.
-- The first meaningful test is one pak → one nade; package-set builds and release gates come later.
+- The first engineering smoke test is one pak → one nade. After it works, assemble the complete pak set before the first release nades: all planned roster members, every declared init branch, `@kit` paks and arena's own pak. Rebuild arena from its own pak, replacing the bootstrap binary compiled with the stage3 toolchain.
 
 Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The eventual release builder is `arena`'s builder path (`spawn` / `drop`), not a second package manager.
 
@@ -47,6 +47,26 @@ Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The 
 - Packing `$D` into a binary nade, reopening it with `grin`, and the `arena build <FILE.pak>` command path.
 
 No source recipe is executed by the current implementation. The package remains an inert, verified input until the remaining build-execution and input-closure checks are implemented.
+
+## Bootstrap order after the smoke test
+
+Yukie's saved v24 bootstrap note is more specific than the abbreviated sequence in older
+plan drafts. Preserve this order after the range and one-pak engineering proof:
+
+1. Assemble the full pak set for the complete planned roster, all init branches, every
+   `@kit` group and arena itself.
+2. Build arena from its own pak and replace the bootstrap binary compiled by the stage3
+   toolchain. The release mechanism must come from the package set, not remain a BHOST
+   artifact.
+3. Produce the first binary nades from those paks for every init variant in the loadout.
+4. Run the clean start-to-finish reproducibility gate and pin the pak, nade and seed set.
+5. Create one clean test range per init family. A failed bed is destroyed and reseeded,
+   never repaired in place.
+6. Seed the next clean chroot from the pinned nades (not stage3) and expose that
+   self-sufficient environment to Yukie through the HTTPS MCP bridge.
+
+The one-pak-to-one-nade smoke test proves the builder path; it does not authorize a partial
+release nade set or replace the complete pak-set prerequisite.
 
 ## First vertical slice
 
