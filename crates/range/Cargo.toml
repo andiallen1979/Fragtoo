@@ -7,3 +7,4 @@ description = "persistent on-disk chroot ranges for fragtoo bootstrap and test b
 
 [dependencies]
 libc = "0.2"
+serde_json = "1"
