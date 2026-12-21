@@ -66,7 +66,7 @@ Rules for schema 1:
 - `eclasses` is intended to be the sorted, unique transitive set of inherited eclass names; every listed file must exist as `repo/eclass/<name>.eclass`. The current descriptor validator verifies that every declared eclass file exists, but does not yet prove that the list is the complete transitive closure. The pak importer is responsible for deriving that closure; when the recipe runner lands, its `inherit` helper must refuse any eclass not in the descriptor. Do not claim full closure validation until that helper and its tests exist.
 - `build_groups` names the `@kit` groups needed to execute the pak (for example `c`, `rust`, or `kernel`). The builder must refuse a pak when the required group is unavailable.
 - `distfiles` is sorted by `name` and unique. Every `path` is safe, every file exists as a regular file, and its byte count and BLAKE3 digest match the descriptor. The URI is provenance, not permission to fetch.
-- The original `metadata/Manifest` remains present. The current descriptor validator checks that the file exists but does not yet parse Gentoo Manifest hash algorithms. The pak importer must validate its source-file entries against the included distfiles before signing the pak; no recipe execution should accept an imported pak until that validation is implemented.
+- The original `metadata/Manifest` remains present. The current validator parses Manifest v2 records and verifies SHA512 + size for the selected `EBUILD`, every `AUX` entry, and each `DIST` entry declared in `pak.json`. The pak's own BLAKE3 descriptor digest is checked independently for each distfile. This is deliberately a supported subset: it does not verify BLAKE2B digests, PGP signatures, `MISC` file contents, or unrelated EBUILD/DIST records for other versions in the repository's package directory. Records without SHA512 (including BLAKE2B-only manifests) and PGP-signed Manifests are rejected; do not claim full Gentoo Manifest compatibility.
 
 The ebuild may refer to files using normal package-relative `FILESDIR` paths and source archives by their declared distfile names. URI rename syntax is resolved when the pak is assembled; the final distfile name is what the ebuild sees in `DISTDIR`.
 
@@ -77,6 +77,27 @@ The ebuild may refer to files using normal package-relative `FILESDIR` paths and
 - `build_groups` is pak-side build-environment metadata; it is not a runtime dependency and is not copied into the binary nade's runtime `deps`.
 - The resulting binary nade receives `kind: "bin"` and an explicit `role`. For the first fixture only, use `role: "runtime"`; runtime/dev/tool splitting is a later builder milestone.
 - The resulting binary nade's `built.recipe` points back to the same recipe digest. Its `built.at`, `fingerprint`, `use`, dependency facts and payload facts are from the actual build inputs and results.
+
+### Current Manifest verification boundary
+
+The implementation follows the Gentoo Manifest v2 line form and file types, but intentionally
+does not claim all repository configurations are supported. A normal repository can configure
+the supported hash set and required hash set independently; the implementation currently
+requires SHA512 on every Manifest line and refuses a BLAKE2B-only record. It also refuses
+OpenPGP-armored Manifests until their signature can be checked against an explicit trust
+store.
+
+A package's repository Manifest can cover several ebuild versions and their aggregate
+distfiles. A versioned pak therefore verifies the one EBUILD it carries, all AUX entries
+(the complete package `files/` directory is included), and each DIST input explicitly
+declared in its pak descriptor. Other versions' EBUILD and DIST lines are parsed for
+structure but are not asserted to be part of this pak. MISC records are parsed but their
+files are outside the first builder-input subset.
+
+This is a bootstrap subset, not a claim that arbitrary Gentoo repositories can already be
+imported. Before broad map ingestion, implement the remaining Manifest algorithms and
+signature validation, then define the exact package/version closure policy for MISC and
+other-version records.
 
 ## First fixture and validation rules
 
