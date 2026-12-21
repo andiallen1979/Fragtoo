@@ -167,7 +167,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn read_request(stream: &mut TcpStream) -> std::result::Result<Request, HttpError> {
+fn read_request<R: Read>(stream: &mut R) -> std::result::Result<Request, HttpError> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| HttpError { status: 400, message: e.to_string() })?;
