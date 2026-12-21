@@ -45,6 +45,9 @@ Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The 
 - The pinned build-environment contract is implemented in `arena::buildenv`: source
   `built.at` → `SOURCE_DATE_EPOCH`, C locale/UTC, fixed `/build/<cat>/<pkg>` paths,
   ordered `@kit` PATH, compiler prefix maps and `umask 022`.
+- `arena::install_meta` now strictly parses the versioned JSONL sidecar contract for
+  device-node metadata and Linux v2/v3 `security.capability` values, validates paths and
+  modes, and bounds input size/record count.
 - A fresh build workspace/chroot, unprivileged phase runner, install-metadata sidecar,
   and the actual pak-to-nade pack-and-verify path.
 - The fakeroot-style install shim and sidecar for ownership, device nodes and capabilities.
