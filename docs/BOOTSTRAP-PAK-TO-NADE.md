@@ -48,6 +48,11 @@ Do not implement the old QCOW2/NBD/`emerge` workflow as the next milestone. The 
 - `arena::install_meta` now strictly parses the versioned JSONL sidecar contract for
   device-node metadata and Linux v2/v3 `security.capability` values, validates paths and
   modes, and bounds input size/record count.
+- `arena::install_shim` is compiled as a small Linux shared object and embedded in the
+  arena binary. It intercepts install-phase `chown` calls as successful no-ops and records
+  device-node and `security.capability` operations to the sidecar descriptor. The shim is
+  not yet invoked by a recipe runner; metadata application and archive packing remain
+  separate pending work.
 - A fresh build workspace/chroot, unprivileged phase runner, install-metadata sidecar,
   and the actual pak-to-nade pack-and-verify path.
 - The fakeroot-style install shim and sidecar for ownership, device nodes and capabilities.
