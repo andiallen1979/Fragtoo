@@ -53,7 +53,8 @@ pub fn run_cli(
                 return Err("usage: show [target] [package]".into());
             }
             let target = stack.resolve(name)?;
-            cmd_show(&target, &rest[2..])
+            let package_args = rest.get(2..).unwrap_or(&[]);
+            cmd_show(&target, package_args)
         }
         "render" => {
             let name = rest.get(1).ok_or("usage: render <target>")?;
@@ -613,7 +614,13 @@ fn cmd_var(target: &Target, args: &[String]) -> Result<i32, String> {
         return Err("make.conf values must be one line and cannot contain a double quote".into());
     }
 
-    let old = std::fs::read_to_string(&target.make_conf).unwrap_or_default();
+    let old = match std::fs::read_to_string(&target.make_conf) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(format!("{}: {error}", target.make_conf.display()));
+        }
+    };
     let mut lines: Vec<String> = old.lines().map(str::to_string).collect();
     let mut matches = Vec::new();
     for (index, line) in lines.iter().enumerate() {
