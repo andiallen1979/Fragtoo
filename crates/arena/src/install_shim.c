@@ -321,7 +321,7 @@ int fchownat(int dirfd, const char *path, uid_t owner, gid_t group, int flags) {
     char fd_target[PATH_MAX];
     const char *target = path;
     int follow_final = (flags & AT_SYMLINK_NOFOLLOW) == 0;
-    if ((flags & AT_EMPTY_PATH) && path != NULL && path[0] == '\0') {
+    if ((flags & AT_EMPTY_PATH) && path[0] == '\0') {
         if (fd_path(dirfd, fd_target, sizeof(fd_target)) == 0) target = fd_target;
     }
     int captured = capture_chown(target, dirfd, follow_final);
