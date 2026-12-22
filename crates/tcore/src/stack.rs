@@ -13,7 +13,7 @@ pub const DEFAULT_ROOT: &str = "/var/lib/targets";
 pub const HOST_NAME: &str = "HOST";
 
 /// Command words that can never be a target name.
-const RESERVED: &[&str] = &["list", "new", "help", "version"];
+const RESERVED: &[&str] = &["list", "new", "show", "render", "help", "version"];
 
 pub fn is_host_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("host")
@@ -205,7 +205,11 @@ impl Stack {
             "package.unmask",
             "package.license",
             "package.env",
+            "package.accept_restrict",
+            "package.properties",
+            "package.accept_properties",
             "env",
+            "patches",
             "kernel/config.d",
             "repos.conf",
             "repo/metadata",
@@ -324,7 +328,11 @@ mod tests {
             "package.unmask",
             "package.license",
             "package.env",
+            "package.accept_restrict",
+            "package.properties",
+            "package.accept_properties",
             "env",
+            "patches",
             "kernel/config.d",
             "repos.conf/00-gentoo.conf",
             "repos.conf/local.conf",

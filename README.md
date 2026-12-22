@@ -2,9 +2,13 @@
 
 Gentoo build tooling, in parts. This tree holds the first part:
 
-- `tcfg` — curates a build target's Portage config layer (or the live `HOST`).
-- `tcore` — shared library (atoms, make.conf variables, tree walker, package.*
-  entries, target stack). No binary of its own.
+- `arena loadout` — builder-side target curation, including deterministic JSON rendering
+  and a BLAKE3 design hash. It reuses `tcore` for atoms, package.* entries, make.conf
+  variables, tree walking and the target stack.
+- `tcfg` — retained as a compatibility shim over the same `arena::loadout` implementation;
+  existing `/var/lib/targets` trees and commands remain supported.
+- `tcore` — shared library for atoms, make.conf variables, tree walking, package.* entries
+  and the target stack. No binary of its own.
 - `range` — persistent on-disk stage3/test chroots. The first CLI slice can initialize
   a local stage3 archive, list ranges, execute one argv command in a private mount
   namespace/chroot with SRC, DISTFILES and PKGDIR bind-mounted, and destroy only a
@@ -68,7 +72,7 @@ Design and agreed conventions: see `PLAN.md`.
 
 ## Build
 
-Rust, stable. `tcore`/`tcfg` have no external crates; `grin` uses `blake3`, `zstd`
+Rust, stable. `tcore` has no external crates; `tcfg` is a small shim over `arena`; `grin` uses `blake3`, `zstd`
 (feature `zstdmt`, statically compiles libzstd via `cc`), `ed25519-dalek`, `serde`,
 `serde_json`, `libc`, `time`; `arena` uses `zstd` (same libzstd), `blake3`, `grin`,
 `tcore`, `ed25519-dalek`, `serde`, `serde_json`, `sha2`, `time`; `range` uses
@@ -229,7 +233,24 @@ Install: copy `target/release/tcfg` and `target/release/arena` anywhere on `PATH
 
 ## Use
 
+The primary builder-side curation entry point is `arena loadout`. `tcfg` remains
+available with the original target-first syntax and operates on the same directories.
+
 ```
+arena loadout [--root DIR] list
+arena loadout [--root DIR] new <target> [--ver V]
+arena loadout [--root DIR] show [target]
+arena loadout [--root DIR] <target> use <atom> <flags…>
+arena loadout [--root DIR] <target> kw <atom> <keywords…>
+arena loadout [--root DIR] <target> mask <atom>
+arena loadout [--root DIR] <target> unmask <atom>
+arena loadout [--root DIR] <target> license <atom> <licenses…>
+arena loadout [--root DIR] <target> env <atom> <envfile…>
+arena loadout [--root DIR] <target> var NAME=VALUE
+arena loadout [--root DIR] <target> drop <kind> <atom>
+arena loadout [--root DIR] <target> why <package> [flag]
+arena loadout [--root DIR] render <target>
+
 tcfg [--root DIR] list
 tcfg [--root DIR] new <target> [--ver V]
 tcfg [--root DIR] <target> [show]

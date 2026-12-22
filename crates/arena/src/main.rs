@@ -63,6 +63,15 @@ usage:
   arena [--root DIR] plan [ATOM...]
   arena [--root DIR] show <cat/pkg|FILE.nade>
   arena [--root DIR] why <cat/pkg>
+  arena loadout [--root DIR] list|new|show|render|<target> <curation verb>
+
+loadout curation (builder-side target configuration):
+  arena loadout [--root DIR] list
+  arena loadout [--root DIR] new <target> [--ver V]
+  arena loadout [--root DIR] show [target]
+  arena loadout [--root DIR] <target> use|kw|mask|unmask|license|env|var|drop|why
+  arena loadout [--root DIR] render <target>  emit canonical JSON; BLAKE3 goes to stderr
+  tcfg remains a compatibility shim over the same implementation.
 
 kernel verbs:
   (none)        list installed kernels (headers tree / module tree) and show
@@ -188,6 +197,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             break;
         }
     }
+    let explicit_root = root.clone();
     let root = root.unwrap_or_else(|| PathBuf::from("/"));
     let rest = &args[i..];
     let Some(cmd) = rest.first() else {
@@ -204,6 +214,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "kernel" => cmd_kernel(&root, osrelease.as_deref(), &rest[1..]),
+        "loadout" => loadout::run_cli(&rest[1..], explicit_root, "arena loadout", env!("CARGO_PKG_VERSION")),
         "build" => cmd_build(&root, osrelease.as_deref(), &rest[1..]),
         "pak" => cmd_pak(&root, &rest[1..]),
         "frag" => cmd_frag(&root, osrelease.as_deref(), &rest[1..]),

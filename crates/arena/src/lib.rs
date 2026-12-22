@@ -13,6 +13,8 @@
 //!   package under var/lib/arena/installed/<category>/<package>.json.
 //! - build — resolves atoms against a verified channel, downloads and verifies signed nades,
 //!   then delegates each package to the journalled merge path.
+//! - loadout — the builder-side target curation CLI and canonical design renderer;
+//!   tcfg is retained as a compatibility front end.
 //! - merge — the merge path (a binary nade's files into the root, the state
 //!   record, then the triggers) and the remove path (files, record, triggers).
 //! - lock — the state lock: one flock on var/lib/arena/lock, held by every
@@ -28,6 +30,7 @@
 
 pub mod alternatives;
 pub mod build;
+pub mod loadout;
 pub mod channel;
 pub mod config;
 pub mod depends;
