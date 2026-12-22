@@ -1,22 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! arena — the fragtoo package manager.
 //!
-//! The verbs written so far:
+//! Current verbs:
+//!   arena [--root DIR] [--osrelease KVER] kernel
+//!   arena [--root DIR] [--osrelease KVER] kernel use <kver|--booted>
+//!   arena [--root DIR] [--osrelease KVER] kernel refresh
+//!   arena [--root DIR] [--osrelease KVER] build [--override] <FILE.nade|ATOM>
+//!   arena [--root DIR] pak verify <FILE.pak>
+//!   arena [--root DIR] frag [--purge] [--break-deps] <cat/pkg>
+//!   arena [--root DIR] recover | sweep | sync | plan | show | why
 //!
-//!   arena [--root DIR] [--osrelease KVER] kernel               list installed kernels + the link
-//!   arena [--root DIR] [--osrelease KVER] kernel use <kver>    point the link at <kver> (override)
-//!   arena [--root DIR] [--osrelease KVER] kernel use --booted  drop the override; follow the booted kernel
-//!   arena [--root DIR] [--osrelease KVER] kernel refresh       put the link in its wanted state
-//!   arena [--root DIR] [--osrelease KVER] build <FILE.nade>    merge one binary nade into the root
-//!   arena [--root DIR] [--osrelease KVER] build --override <FILE.nade>
- //!   arena [--root DIR] pak verify <FILE.pak>
-//!                                                              same, replacing existing files instead of refusing
-//!   arena [--root DIR] [--osrelease KVER] frag [--purge] <cat/pkg>
-//!                                                              remove an installed package
-//!   arena [--root DIR] [--osrelease KVER] recover               finish an interrupted operation, sweep leftovers
-//!
-//! `--root` is for staging roots (tests, a range); `--osrelease` stands in for
-//! `/proc/sys/kernel/osrelease` when the running kernel is not the one under test.
+//! An existing FILE.nade keeps the local merge path. An atom resolves and
+//! installs its verified dependency closure from the configured signed channel.
+//! See PLAN.md for the client and builder contracts.
 
 use std::fs;
 use std::io;
@@ -26,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 
+use arena::build;
 use arena::kernel_link::{
     self, LinkState, Report, Source, Status, Wanted, HEADERS_PREFIX, LINK, SRC_DIR,
 };
@@ -57,7 +54,7 @@ usage:
   arena [--root DIR] [--osrelease KVER] kernel use <kver>
   arena [--root DIR] [--osrelease KVER] kernel use --booted
   arena [--root DIR] [--osrelease KVER] kernel refresh
-  arena [--root DIR] [--osrelease KVER] build [--override] <FILE.nade>
+  arena [--root DIR] [--osrelease KVER] build [--override] <FILE.nade|ATOM>
   arena [--root DIR] pak verify <FILE.pak>
   arena [--root DIR] [--osrelease KVER] frag [--purge] [--break-deps] <cat/pkg>
   arena [--root DIR] [--osrelease KVER] recover
@@ -83,13 +80,18 @@ source pak verification:
                    temporary extraction. No recipe is executed or installed.
 
 package verbs:
-  build <FILE.nade>  merge one binary nade into the root: verify and extract it,
+  build <FILE.nade>  merge one local binary nade into the root: verify and extract it,
                      place its files, write its installed-state record, then run
                      the triggers (module-index, kernel link refresh). An existing
                      file the package did not put there is refused; the message
                      says so and nothing is changed.
+  build <ATOM>       resolve the atom against the synced signed channel, download
+                     and verify its nade(s), then install the dependency closure
+                     in dependency order. Already-installed matching nades are skipped.
+  build --override <ATOM>
+                     the same channel build, replacing conflicting paths as requested.
   build --override <FILE.nade>
-                     the same command when the refusal is about local files you
+                     the same local-file command when the refusal is about local files you
                      want gone: existing files and empty directories in the way
                      are replaced by the nade's (a file owned by another package
                      is taken out of that package's record); what was overwritten
@@ -466,28 +468,59 @@ fn cmd_pak(root: &Path, args: &[String]) -> Result<i32, String> {
 
 fn cmd_build(root: &Path, osrelease: Option<&str>, args: &[String]) -> Result<i32, String> {
     let mut override_existing = false;
-    let mut files: Vec<&String> = Vec::new();
+    let mut operands: Vec<&String> = Vec::new();
     for a in args {
         if a == "--override" {
             override_existing = true;
         } else if a.starts_with('-') {
             return Err(format!("unknown option {a:?} for `build` (try `arena help`)"));
         } else {
-            files.push(a);
+            operands.push(a);
         }
     }
-    let Some(file) = files.first() else {
-        return Err("`build` needs a .nade file: arena build [--override] <FILE.nade>".into());
+    let Some(operand) = operands.first() else {
+        return Err("`build` needs a .nade file or package atom: arena build [--override] <FILE.nade|ATOM>".into());
     };
-    if files.len() > 1 {
-        return Err("`build` takes one .nade file".into());
+    if operands.len() > 1 {
+        return Err("`build` takes one .nade file or atom".into());
     }
-    let opts = merge::MergeOptions {
-        override_existing,
-    };
-    let r = merge::merge_with(root, Path::new(file), None, osrelease, &opts)
-        .map_err(|e| e.to_string())?;
-    print_merge_report(&r);
+
+    // Preserve the original local-file path exactly. An existing path wins
+    // over atom parsing; a missing *.nade keeps its historical file error.
+    let path = Path::new(operand);
+    if path.exists() || operand.ends_with(".nade") {
+        let opts = merge::MergeOptions { override_existing };
+        let r = merge::merge_with(root, path, None, osrelease, &opts)
+            .map_err(|e| e.to_string())?;
+        print_merge_report(&r);
+        return Ok(0);
+    }
+
+    let report = build::build_from_channel(
+        root,
+        operand,
+        osrelease,
+        &build::BuildOptions { override_existing },
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(recovered) = &report.recovered {
+        print_recovered(recovered);
+    }
+    println!("built atom {operand} from {} (signed {})", report.channel, report.signed);
+    for package in &report.packages {
+        if package.already_installed {
+            println!("  already installed {} (nade {})", package.atom, package.nade_id);
+        } else {
+            println!(
+                "  {} nade {}",
+                if package.cache_hit { "cached" } else { "downloaded" },
+                package.nade_id
+            );
+            if let Some(merged) = &package.merge {
+                print_merge_report(merged);
+            }
+        }
+    }
     Ok(0)
 }
 

@@ -19,8 +19,7 @@ Gentoo build tooling, in parts. This tree holds the first part:
   which follows the booted kernel's headers tree (`kernel use <kver>` overrides it,
   `kernel use --booted` clears the override, `kernel refresh` reapplies it) — the
   installed-state database (one JSON record per package under
-  `var/lib/arena/installed/<cat>/<pkg>.json`), `build [--override] <FILE.nade>` (merge one binary
-  nade: verify, extract, apply the conffile rule, place, record, run module-index +
+  `var/lib/arena/installed/<cat>/<pkg>.json`), `build [--override] <FILE.nade|ATOM>` (merge one local binary nade or resolve and install a signed channel atom with its dependencies: verify, extract, apply the conffile rule, place, record, run module-index +
   kernel-link triggers; `--override` replaces existing files instead of refusing),
   `frag [--purge] [--break-deps] <cat/pkg>` (remove a package; conffiles stay unless
   `--purge`; a removal another installed package depends on is refused unless
@@ -134,8 +133,8 @@ arena [--root DIR] [--osrelease KVER] kernel              # installed kernels + 
 arena [--root DIR] [--osrelease KVER] kernel use <kver>   # override: link to linux-headers-<kver>
 arena [--root DIR] [--osrelease KVER] kernel use --booted # clear the override; follow the booted kernel
 arena [--root DIR] [--osrelease KVER] kernel refresh      # apply the wanted link (the boot unit runs this)
-arena [--root DIR] [--osrelease KVER] build <FILE.nade>   # merge one binary nade into the root
-arena [--root DIR] [--osrelease KVER] build --override <FILE.nade>  # same, replacing existing files
+arena [--root DIR] [--osrelease KVER] build <FILE.nade|ATOM>  # merge a local nade or install a signed channel atom
+arena [--root DIR] [--osrelease KVER] build --override <FILE.nade|ATOM>  # same, replacing conflicting files
 arena [--root DIR] pak verify <FILE.pak>  # verify signed source pak using /etc/arena/trusted/*.pub
 arena [--root DIR] [--osrelease KVER] frag [--purge] [--break-deps] <cat/pkg>  # remove an installed package
 arena [--root DIR] [--osrelease KVER] recover             # finish an interrupted merge/remove; sweep leftovers
@@ -210,6 +209,21 @@ modified` | `not a release (…)`) and every channel entry for the package (all 
 versions, slots); `show FILE.nade` reads just the preface + manifest. `why <pkg>` lists
 roster membership, why the channel chose it, who needs it (in the resolved closure and
 among installed packages) and the installed verdict.
+
+`build <ATOM>` uses the same verified channel and resolver as `plan`, but makes
+the selected dependency closure real: nades are fetched from the release named in
+the signed shard (GitHub Pages sites use the matching `fragtoo-site` GitHub
+Releases repository), checked against the shard's size and BLAKE3 `nade_id`,
+verified with the trusted Ed25519 builder key, and cross-checked field-by-field
+against the signed manifest and channel design hash. Multipart release assets are
+checked individually and reassembled in order. Verified archives are cached at
+`var/lib/arena/cache/nades/<nade_id>.nade`. All required archives are verified
+before installation starts; packages are merged in dependency order through the
+same locked, journalled installer as `build FILE.nade`. A matching installed
+`nade_id` is a no-op, and a failed run can be repeated safely. The original
+`build FILE.nade` path remains unchanged; an existing filesystem path takes
+precedence over atom parsing. `--override` applies to every package in the
+resolved closure.
 
 Install: copy `target/release/tcfg` and `target/release/arena` anywhere on `PATH` (e.g. `/usr/local/bin`).
 

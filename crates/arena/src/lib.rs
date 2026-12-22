@@ -11,6 +11,8 @@
 //!   (arena kernel use <kver>, cleared by use --booted).
 //! - installed — the installed-state database: one JSON record per installed
 //!   package under var/lib/arena/installed/<category>/<package>.json.
+//! - build — resolves atoms against a verified channel, downloads and verifies signed nades,
+//!   then delegates each package to the journalled merge path.
 //! - merge — the merge path (a binary nade's files into the root, the state
 //!   record, then the triggers) and the remove path (files, record, triggers).
 //! - lock — the state lock: one flock on var/lib/arena/lock, held by every
@@ -25,6 +27,7 @@
 //! frag (remove a package) verbs. See PLAN.md in the workspace root.
 
 pub mod alternatives;
+pub mod build;
 pub mod channel;
 pub mod config;
 pub mod depends;

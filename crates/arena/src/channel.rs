@@ -539,6 +539,76 @@ impl Site {
     }
 }
 
+
+/// Fetch one release asset to a new file. Directory sites mirror the public
+/// fragtoo-site layout; GitHub Pages sites resolve assets through the paired
+/// fragtoo-site GitHub Releases repository.
+pub fn fetch_release_asset(site: &str, release: &str, asset: &str, destination: &Path) -> Result<()> {
+    if release.contains('/') || !valid_rel_path(release) {
+        return Err(Error::Channel(format!("unsafe release name {release:?}")));
+    }
+    if asset.contains('/') || !valid_rel_path(asset) {
+        return Err(Error::Channel(format!("unsafe release asset name {asset:?}")));
+    }
+
+    let reserved = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|e| io_at(destination, e))?;
+
+    let result = (|| -> Result<()> {
+        match Site::parse(site) {
+            Site::Dir(base) => {
+                let source = base.join("releases").join("download").join(release).join(asset);
+                let mut input = fs::File::open(&source)
+                    .map_err(|e| Error::Channel(format!("cannot read release asset {}: {e}", source.display())))?;
+                let mut output = reserved;
+                std::io::copy(&mut input, &mut output)
+                    .map_err(|e| Error::Channel(format!("copy release asset {}: {e}", source.display())))?;
+                output.sync_all()
+                    .map_err(|e| Error::Channel(format!("sync release asset {}: {e}", destination.display())))
+            }
+            Site::Url(base) => {
+                drop(reserved);
+                let url = release_asset_url(&base, release, asset);
+                let out = Command::new("curl")
+                    .args(["-fsSL", "--retry", "2", "--max-time", "1800", "--output"])
+                    .arg(destination)
+                    .arg("--")
+                    .arg(&url)
+                    .output()
+                    .map_err(|e| Error::Channel(format!("cannot run curl to fetch {url}: {e}")))?;
+                if !out.status.success() {
+                    let message = String::from_utf8_lossy(&out.stderr);
+                    return Err(Error::Channel(format!("fetch {url}: {}", message.trim())));
+                }
+                let file = fs::OpenOptions::new().write(true).open(destination)
+                    .map_err(|e| io_at(destination, e))?;
+                file.sync_all().map_err(|e| io_at(destination, e))
+            }
+        }
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(destination);
+    }
+    result
+}
+
+fn release_asset_url(base: &str, release: &str, asset: &str) -> String {
+    let authority_and_path = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))
+        .unwrap_or(base);
+    let host = authority_and_path.split('/').next().unwrap_or("");
+    if let Some(owner) = host.strip_suffix(".github.io").filter(|s| !s.is_empty()) {
+        format!("https://github.com/{owner}/fragtoo-site/releases/download/{release}/{asset}")
+    } else {
+        format!("{}/releases/download/{release}/{asset}", base.trim_end_matches('/'))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // sync
 
