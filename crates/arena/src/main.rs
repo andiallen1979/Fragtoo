@@ -214,7 +214,7 @@ fn run(args: &[String]) -> Result<i32, String> {
             Ok(0)
         }
         "kernel" => cmd_kernel(&root, osrelease.as_deref(), &rest[1..]),
-        "loadout" => loadout::run_cli(&rest[1..], explicit_root, "arena loadout", env!("CARGO_PKG_VERSION")),
+        "loadout" => arena::loadout::run_cli(&rest[1..], explicit_root, "arena loadout", env!("CARGO_PKG_VERSION")),
         "build" => cmd_build(&root, osrelease.as_deref(), &rest[1..]),
         "pak" => cmd_pak(&root, &rest[1..]),
         "frag" => cmd_frag(&root, osrelease.as_deref(), &rest[1..]),
