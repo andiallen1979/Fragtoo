@@ -23,7 +23,9 @@
 //!   durably before the first change, rolled forward by journal::recover if
 //!   the process dies half-way, plus the sweep of leftovers.
 //! - pak — validation of the source-pak descriptor and its declared recipe,
-//!   eclass and distfile inputs. Recipe execution is a later milestone.
+//!   eclass and distfile inputs.
+//! - buildenv — deterministic process environment construction from a validated
+//!   source pak; the future runner must consume it as the unprivileged builder.
 //!
 //! The binary (src/main.rs) carries the kernel, build (merge a nade) and
 //! frag (remove a package) verbs. See PLAN.md in the workspace root.

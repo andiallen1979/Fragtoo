@@ -1324,6 +1324,14 @@ from pinned nades, not a stage3. Recipe phases are executed by arena as the unpr
 
 ### Pinned environment contract — implemented in `arena::buildenv`
 
+The `arena::buildenv::from_validated_pak` constructor now creates the deterministic
+environment contract from a validated source pak, its signed outer manifest, the
+descriptor's declared `@kit` groups and guest-visible mount paths. It rejects malformed
+package identity, a mismatched recipe path, invalid EAPI or timestamp, pre-epoch
+timestamps, unsafe guest paths and missing kit directories. Its tests cover the fixed
+environment, package build directory layout, `SOURCE_DATE_EPOCH`, kit path ordering,
+prefix-map flags and refusal cases.
+
 Before the phase runner is allowed to execute a recipe, arena constructs the build's
 environment from the verified source pak and selected `@kit` groups:
 
